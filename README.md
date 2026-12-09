@@ -1,2 +1,3 @@
-# rafa
-Workspace build APK oleh Lucky APK Builder (GitHub Actions)
+# voice recorder by rafa
+
+Dibangun otomatis menggunakan Lucky APK Builder & GitHub Actions.
