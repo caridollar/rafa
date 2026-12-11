@@ -83,8 +83,8 @@ public class MainActivity extends AppCompatActivity {
     private int levelMoncong = 1;
     private int levelMesin = 1;
     private int levelBaling = 1;
-    private int levelKursi = 1; // menentukan kapasitas penumpang
-    private int levelBody = 1;  // ketahanan body perahu
+    private int levelKursi = 1;
+    private int levelBody = 1;
 
     // Status Balapan
     private boolean sedangMenungguMulaiBalap = false;
@@ -96,10 +96,10 @@ public class MainActivity extends AppCompatActivity {
     private boolean gasDitekan = false;
     private boolean remDitekan = false;
 
-    // Pengaturan Audio & TTS (bisa diubah lewat SeekBar)
-    private float kecepatanTts = 1.0f;    // 0.6f s/d 2.0f
-    private float volumeEfek = 1.0f;      // 0.0f s/d 1.0f
-    private float nadaSuara = 1.0f;       // 0.7f s/d 1.5f (pitch)
+    // Pengaturan Audio & TTS (SeekBar)
+    private float kecepatanTts = 1.0f;
+    private float volumeEfek = 1.0f;
+    private float nadaSuara = 1.0f;
     private float speedMesinSaatIni = 1.0f;
 
     // Audio & TTS
@@ -166,8 +166,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void initMediaPlayers() {
         mpMesin = createLoopingPlayer(R.raw.mesin);
-        mpSungai = createLoopingPlayer(R.raw.sungai);
-        panggilSuaraSungai(modeSaatIni == ModeLayar.RUMAH);
+        panggilSuaraSungai(modeSaatIni == ModeLayar.RUMAH, false);
     }
 
     private MediaPlayer createLoopingPlayer(int resId) {
@@ -183,18 +182,29 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Pemanggilan suara sungai sesuai permintaan: panggil sungai.mp3
-    // di rumah terdengar kecil/jauh, di perahu atau saat pasang bubu terdengar jelas
-    private void panggilSuaraSungai(boolean suaraJauhDiRumah) {
-        if (mpSungai == null) return;
-        float vol = suaraJauhDiRumah ? (0.08f * volumeEfek) : (0.75f * volumeEfek);
-        mpSungai.setVolume(vol, vol);
-        terapkanSpeedDanPitch(mpSungai, suaraJauhDiRumah ? 0.9f : 1.0f, nadaSuara);
-        if (!mpSungai.isPlaying()) {
-            try {
-                mpSungai.start();
-            } catch (IllegalStateException ignored) {
+    // Pemanggilan suara sungai (sungai.mp3)
+    private void panggilSuaraSungai(boolean suaraJauhDiRumah, boolean paksaMulaiUlang) {
+        try {
+            if (mpSungai == null || paksaMulaiUlang) {
+                if (mpSungai != null) {
+                    mpSungai.release();
+                    mpSungai = null;
+                }
+                mpSungai = MediaPlayer.create(this, R.raw.sungai);
+                if (mpSungai != null) {
+                    mpSungai.setLooping(true);
+                }
             }
+            if (mpSungai == null) return;
+
+            float vol = suaraJauhDiRumah ? (0.08f * volumeEfek) : (0.75f * volumeEfek);
+            mpSungai.setVolume(vol, vol);
+            terapkanSpeedDanPitch(mpSungai, suaraJauhDiRumah ? 0.9f : 1.0f, nadaSuara);
+
+            if (!mpSungai.isPlaying()) {
+                mpSungai.start();
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -237,19 +247,18 @@ public class MainActivity extends AppCompatActivity {
             tts.setSpeechRate(kecepatanTts);
             tts.setPitch(nadaSuara);
             int mode = potongAntrean ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-            tts.speak(teks, mode, null, "audio_game_v2");
+            tts.speak(teks, mode, null, "audio_game_v2_1");
         }
     }
 
     // Kecepatan maksimal: 80 km/jam hingga 200 km/jam
     private double hitungKecepatanMaksKmh() {
         int bonus = (levelMesin - 1) + (levelMoncong - 1) + (levelBaling - 1) + (levelBody - 1);
-        // Max bonus = 16 -> 80 + 16 * 7.5 = 200 km/jam
         return Math.min(200.0, 80.0 + (bonus * 7.5));
     }
 
     private int hitungKapasitasKursi() {
-        return 1 + levelKursi; // Level 1 = 2 penumpang, Level 5 = 6 penumpang
+        return 1 + levelKursi;
     }
 
     private long hitungBiayaUpgrade(String bagian, int levelSaatIni) {
@@ -271,14 +280,14 @@ public class MainActivity extends AppCompatActivity {
             if (mpMesin != null && mpMesin.isPlaying()) {
                 mpMesin.pause();
             }
-            panggilSuaraSungai(true);
+            panggilSuaraSungai(modeSaatIni != ModeLayar.PASANG_BUBU, false);
             return;
         }
 
         if (sedangMenungguMulaiBalap || perahuBocor || !mesinHidup) {
             kecepatanKmh = Math.max(0.0, kecepatanKmh - 45.0 * dt);
             updateSuaraMesin(dt);
-            panggilSuaraSungai(false);
+            panggilSuaraSungai(false, false);
             return;
         }
 
@@ -356,10 +365,10 @@ public class MainActivity extends AppCompatActivity {
         }
 
         updateSuaraMesin(dt);
-        panggilSuaraSungai(false);
+        panggilSuaraSungai(false, false);
     }
 
-    // Mengubah speed & pitch suara mesin sesuai gas dan rem (bukan sekadar volume)
+    // Mengubah speed & pitch suara mesin sesuai gas dan rem
     private void updateSuaraMesin(double dt) {
         if (mpMesin == null) return;
 
@@ -379,12 +388,12 @@ public class MainActivity extends AppCompatActivity {
         float targetSpeed;
         if (gasDitekan) {
             float rasioGas = (float) Math.min(1.0, kecepatanKmh / 180.0);
-            targetSpeed = 1.15f + (rasioGas * 0.95f); // naik sampai ~2.1x saat digas kencang
+            targetSpeed = 1.15f + (rasioGas * 0.95f);
         } else if (remDitekan) {
-            targetSpeed = 0.85f; // melambat saat ngerem
+            targetSpeed = 0.85f;
         } else {
             float rasioIdle = (float) Math.min(0.6, kecepatanKmh / 200.0);
-            targetSpeed = 1.0f + rasioIdle; // kembali normal ke 1.0f saat berhenti/normal
+            targetSpeed = 1.0f + rasioIdle;
         }
 
         float lajuPerubahan = remDitekan ? 1.8f : 1.2f;
@@ -521,7 +530,6 @@ public class MainActivity extends AppCompatActivity {
         );
         rootLayout.addView(tvHeader);
 
-        // Jika perahu bocor atau kondisi sangat kritis (<= 40%, <= 20%, <= 10%), sediakan tombol panggil bengkel
         if (perahuBocor || kondisiPersen <= 40.0) {
             if (perahuBocor) {
                 TextView tvBocor = new TextView(this);
@@ -591,7 +599,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderRumah() {
-        panggilSuaraSungai(true);
+        panggilSuaraSungai(true, false);
 
         Button btnKamar = buatTombol("Kamar");
         btnKamar.setOnClickListener(v -> {
@@ -612,18 +620,18 @@ public class MainActivity extends AppCompatActivity {
         Button btnPasangBubu = buatTombol("Pasang Bubu (Jebakan Ikan)");
         btnPasangBubu.setOnClickListener(v -> {
             modeSaatIni = ModeLayar.PASANG_BUBU;
-            panggilSuaraSungai(false);
+            panggilSuaraSungai(false, true);
             renderLayar();
-            ucap("Kamu menuju tepian untuk memasang bubu atau jebakan ikan. Suara sungai terdengar jelas.", true);
+            ucap("Kamu menuju tepian untuk memasang bubu atau jebakan ikan. Suara sungai dipanggil.", true);
         });
         rootLayout.addView(btnPasangBubu);
 
         Button btnMasukPerahu = buatTombol("Masuk ke Perahu");
         btnMasukPerahu.setOnClickListener(v -> {
             modeSaatIni = ModeLayar.KONTROL_PERAHU;
-            panggilSuaraSungai(false);
+            panggilSuaraSungai(false, true);
             renderLayar();
-            ucap("Kamu sudah masuk ke dalam perahu. Suara sungai aktif.", true);
+            ucap("Kamu sudah masuk ke dalam perahu. Suara sungai dipanggil.", true);
         });
         rootLayout.addView(btnMasukPerahu);
 
@@ -667,11 +675,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderPasangBubu() {
-        panggilSuaraSungai(false);
+        panggilSuaraSungai(false, false);
 
         Button btnPasang = buatTombol("Pasang Bubu Sekarang");
         btnPasang.setOnClickListener(v -> {
-            panggilSuaraSungai(false);
+            panggilSuaraSungai(false, true);
             jumlahBubuTerpasang++;
             renderLayar();
             ucap("Bubu atau jebakan ikan berhasil dipasang di sungai. Total bubu terpasang " + jumlahBubuTerpasang + ".", true);
@@ -680,7 +688,7 @@ public class MainActivity extends AppCompatActivity {
 
         Button btnAngkatHasil = buatTombol("Angkat Hasil Bubu");
         btnAngkatHasil.setOnClickListener(v -> {
-            panggilSuaraSungai(false);
+            panggilSuaraSungai(false, true);
             if (jumlahBubuTerpasang <= 0) {
                 ucap("Belum ada bubu yang terpasang.", true);
                 return;
@@ -699,7 +707,7 @@ public class MainActivity extends AppCompatActivity {
 
     @SuppressLint("ClickableViewAccessibility")
     private void renderKontrolPerahu() {
-        panggilSuaraSungai(false);
+        panggilSuaraSungai(false, false);
 
         Button btnGas = buatTombol("Gas (Tekan dan Tahan)");
         btnGas.setOnTouchListener((v, event) -> {
@@ -791,7 +799,7 @@ public class MainActivity extends AppCompatActivity {
             remDitekan = false;
             kecepatanKmh = 0.0;
             modeSaatIni = ModeLayar.RUMAH;
-            panggilSuaraSungai(true);
+            panggilSuaraSungai(true, false);
             renderLayar();
             ucap("Kamu kembali ke dalam rumah.", true);
         });
@@ -834,7 +842,6 @@ public class MainActivity extends AppCompatActivity {
 
         rootLayout.addView(buatTombolKembali(ModeLayar.KONTROL_PERAHU, "Kembali ke Kontrol Perahu"));
 
-        // Tombol keluar dari game hanya di dasbor & rumah sesuai aturan
         Button btnKeluar = buatTombol("Keluar dari Game");
         btnKeluar.setOnClickListener(v -> {
             ucap("Keluar dari game. Sampai jumpa.", true);
@@ -843,7 +850,6 @@ public class MainActivity extends AppCompatActivity {
         rootLayout.addView(btnKeluar);
     }
 
-    // Pengaturan memakai kontrol geser / scroll (SeekBar) untuk TTS, sound effect, dan nada suara
     private void renderPengaturan() {
         TextView tvTts = new TextView(this);
         tvTts.setTextSize(15f);
@@ -851,7 +857,7 @@ public class MainActivity extends AppCompatActivity {
         rootLayout.addView(tvTts);
 
         SeekBar sbTts = new SeekBar(this);
-        sbTts.setMax(14); // 0.6f + step * 0.1f -> 0.6f s/d 2.0f
+        sbTts.setMax(14);
         sbTts.setProgress(Math.round((kecepatanTts - 0.6f) / 0.1f));
         sbTts.setContentDescription("Geser Kecepatan TTS");
         sbTts.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -886,7 +892,7 @@ public class MainActivity extends AppCompatActivity {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 volumeEfek = progress / 100.0f;
                 tvVol.setText("Volume Sound Effect: " + progress + "%");
-                panggilSuaraSungai(false);
+                panggilSuaraSungai(false, false);
             }
 
             @Override
@@ -906,7 +912,7 @@ public class MainActivity extends AppCompatActivity {
         rootLayout.addView(tvNada);
 
         SeekBar sbNada = new SeekBar(this);
-        sbNada.setMax(8); // 0.7f + step * 0.1f -> 0.7f s/d 1.5f
+        sbNada.setMax(8);
         sbNada.setProgress(Math.round((nadaSuara - 0.7f) / 0.1f));
         sbNada.setContentDescription("Geser Nada Suara");
         sbNada.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -914,7 +920,7 @@ public class MainActivity extends AppCompatActivity {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 nadaSuara = 0.7f + (progress * 0.1f);
                 tvNada.setText("Nada Suara: " + String.format(Locale.US, "%.1fx", nadaSuara));
-                panggilSuaraSungai(false);
+                panggilSuaraSungai(false, false);
             }
 
             @Override
@@ -931,7 +937,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderPilihTujuan() {
-        // 7 Pangkalan Sungai di Indonesia
         for (PangkalanSungai p : PangkalanSungai.values()) {
             Button btnPangkalan = buatTombol("Tujuan: " + p.namaPangkalan + " (" + (int) p.jarakDefault + " m)");
             btnPangkalan.setOnClickListener(v -> {
