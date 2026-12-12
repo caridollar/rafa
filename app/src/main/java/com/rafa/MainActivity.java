@@ -1,402 +1,1206 @@
 package com.rafa;
 
-import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.media.MediaPlayer;
-import android.media.PlaybackParams;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
-
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
 
-    private enum ModeLayar {
-        RUMAH,
-        KAMAR,
-        RUANG_SANTAI,
-        PASANG_BUBU,
-        KONTROL_PERAHU,
-        DASBOR_PERAHU,
-        PENGATURAN,
-        PILIH_TUJUAN,
-        KERJA_SAMPINGAN_PENUMPANG,
-        MENU_BENGKEL_SERVIS,
-        MENU_BENGKEL_MODIF,
-        MENU_POM_BENSIN,
-        MENU_WARUNG_PINGGIR_SUNGAI
+    // --- Game Modes / Screens ---
+    private enum ScreenMode {
+        BOAT_CONTROL,
+        DESTINATION_VIEW,
+        RACE_MODE
     }
 
-    private enum PangkalanSungai {
-        SUNGAI_KAPUAS("Pangkalan Sungai Kapuas", 750.0),
-        SUNGAI_MAHAKAM("Pangkalan Sungai Mahakam", 850.0),
-        SUNGAI_MUSI("Pangkalan Sungai Musi", 650.0),
-        SUNGAI_BARITO("Pangkalan Sungai Barito", 700.0),
-        SUNGAI_BENGAWAN_SOLO("Pangkalan Sungai Bengawan Solo", 550.0),
-        SUNGAI_BRANTAS("Pangkalan Sungai Brantas", 600.0),
-        SUNGAI_SIAK("Pangkalan Sungai Siak", 500.0);
+    private enum DestinationType {
+        NONE("Belum Dipilih", 0f),
+        RUMAH_POHON("Rumah Pohon", 1200f),
+        BENGKEL_SERVIS("Bengkel Servis Perahu", 2200f),
+        BENGKEL_MODIF("Bengkel Modif Perahu", 3400f),
+        SPBU_PERAHU("Tempat Isi Bensin Perahu", 4500f),
+        WARUNG_SUNGAI("Warung Pinggir Sungai", 5600f),
+        TEMPAT_BALAP("Tempat Balap Perahu", 7000f);
 
-        final String namaPangkalan;
-        final double jarakDefault;
+        final String title;
+        final float targetDistanceMeters;
 
-        PangkalanSungai(String namaPangkalan, double jarakDefault) {
-            this.namaPangkalan = namaPangkalan;
-            this.jarakDefault = jarakDefault;
+        DestinationType(String title, float dist) {
+            this.title = title;
+            this.targetDistanceMeters = dist;
         }
     }
 
-    private ModeLayar modeSaatIni = ModeLayar.RUMAH;
-    private PangkalanSungai lokasiSungaiSaatIni = PangkalanSungai.SUNGAI_KAPUAS;
-    private PangkalanSungai tujuanPangkalanAktif = null;
-    private boolean modeArenaBalapAktif = false;
+    private static class Obstacle {
+        float yWorld;     // meters along river
+        float laneOffset; // -1.0 (left) to +1.0 (right)
+        boolean isTree;   // true = pohon tumbang, false = perahu lain
+        float speedMps;
+        boolean announced;
 
-    // Status Perahu, Rumah & Pemain
-    private boolean mesinHidup = false;
-    private double kecepatanKmh = 0.0;
-    private double bensinPersen = 100.0;
-    private double kondisiPersen = 100.0;
-    private boolean perahuBocor = false;
-    private double energiPersen = 85.0;
-    private long uang = 12_000_000L;
-    private double jarakKeTujuan = 0.0;
-    private int arahSungai = 0; // -1 kiri, 0 lurus, 1 kanan
-    private int jumlahBubuTerpasang = 0;
-
-    // Kerja Sampingan Angkut Orang
-    private int penumpangDiangkut = 0;
-    private long ongkosPenumpang = 0L;
-
-    // Level Upgrade (Level 1 s/d 5)
-    private int levelMoncong = 1;
-    private int levelMesin = 1;
-    private int levelBaling = 1;
-    private int levelKursi = 1;
-    private int levelBody = 1;
-
-    // Status Balapan
-    private boolean sedangMenungguMulaiBalap = false;
-    private boolean sedangBalapan = false;
-    private double jarakBalapanDitempuh = 0.0;
-    private static final double TARGET_JARAK_BALAP = 1500.0;
-
-    // Input Tekan & Tahan
-    private boolean gasDitekan = false;
-    private boolean remDitekan = false;
-
-    // Pengaturan Audio & TTS
-    private float kecepatanTts = 1.0f;
-    private float volumeEfek = 1.0f;
-    private float nadaSuara = 1.0f;
-    private float speedMesinSaatIni = 1.0f;
-
-    // Audio & TTS
-    private MediaPlayer mpMesin;
-    private MediaPlayer mpSungai;
-    private MediaPlayer mpEfek;
-    private TextToSpeech tts;
-    private boolean ttsSiap = false;
-
-    // Loop Game
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Random random = new Random();
-    private long waktuTerakhirMs = 0L;
-    private int tickCounter = 0;
-
-    // UI Dinamis tanpa XML
-    private LinearLayout rootLayout;
-    private TextView tvStatusRingkas;
-
-    private final Runnable gameLoop = new Runnable() {
-        @Override
-        public void run() {
-            long sekarang = System.currentTimeMillis();
-            if (waktuTerakhirMs == 0L) {
-                waktuTerakhirMs = sekarang;
-            }
-            double dt = (sekarang - waktuTerakhirMs) / 1000.0;
-            waktuTerakhirMs = sekarang;
-            if (dt > 0.25) dt = 0.25;
-
-            updateSimulasi(dt);
-            handler.postDelayed(this, 100);
+        Obstacle(float yWorld, float laneOffset, boolean isTree, float speedMps) {
+            this.yWorld = yWorld;
+            this.laneOffset = laneOffset;
+            this.isTree = isTree;
+            this.speedMps = speedMps;
+            this.announced = false;
         }
+    }
+
+    private static class RivalsBoat {
+        String name;
+        float progressMeters;
+        float laneOffset;
+        float maxSpeed;
+        int color;
+
+        RivalsBoat(String name, float startPos, float lane, float maxSpeed, int color) {
+            this.name = name;
+            this.progressMeters = startPos;
+            this.laneOffset = lane;
+            this.maxSpeed = maxSpeed;
+            this.color = color;
+        }
+    }
+
+    // --- River Names every 1 km / 5 km ---
+    private static final String[] RIVER_NAMES = {
+        "Sungai Kapuas",
+        "Sungai Mahakam",
+        "Sungai Musi",
+        "Sungai Barito",
+        "Sungai Brantas",
+        "Sungai Bengawan Solo",
+        "Sungai Citarum",
+        "Sungai Batanghari"
     };
+
+    // --- Player & Boat Stats ---
+    private long money = 2_000_000L; // Awal Rp 2.000.000
+    private float fuel = 100f;       // 0..100
+    private float hullCondition = 100f; // 0..100
+    private float hunger = 100f;     // 100 = kenyang, 0 = lapar berat
+    private float energy = 100f;     // 0..100
+    private boolean engineOn = false;
+    private boolean ttsEnabled = true;
+    private boolean soundEnabled = true;
+    private int riverSegmentKmStep = 1; // 1 km atau 5 km
+
+    // --- Mod & Customization Stats ---
+    private int propellerLevel = 1;
+    private int bowLevel = 1;
+    private int engineLevel = 1;
+    private int hullArmorLevel = 1;
+    private int bodyColor = Color.parseColor("#FF7043");
+    private final int[] availableColors = {
+        Color.parseColor("#FF7043"),
+        Color.parseColor("#29B6F6"),
+        Color.parseColor("#FFEE58"),
+        Color.parseColor("#66BB6A"),
+        Color.parseColor("#AB47BC"),
+        Color.parseColor("#EF5350")
+    };
+    private int colorIndex = 0;
+
+    // --- Navigation & Physics ---
+    private ScreenMode currentMode = ScreenMode.BOAT_CONTROL;
+    private DestinationType activeDestination = DestinationType.NONE;
+    private float distanceMeters = 0f;
+    private float boatLane = 0f; // -0.75 .. +0.75
+    private float speedMps = 0f;
+    private boolean headingReversed = false; // putar balik
+    private int lastRiverIndex = -1;
+
+    // --- Hold Buttons ---
+    private boolean gasHeld = false;
+    private boolean brakeHeld = false;
+    private boolean leftHeld = false;
+    private boolean rightHeld = false;
+
+    // --- Race Mode ---
+    private boolean raceActive = false;
+    private float racePlayerMeters = 0f;
+    private final float raceLengthMeters = 1500f;
+    private final List<RivalsBoat> rivals = new ArrayList<>();
+
+    // --- Obstacles & Loop ---
+    private final List<Obstacle> obstacles = new ArrayList<>();
+    private final Random random = new Random();
+    private final Handler loopHandler = new Handler(Looper.getMainLooper());
+    private long lastFrameTime = 0L;
+
+    // --- Audio & TTS ---
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private MediaPlayer riverPlayer;
+    private MediaPlayer enginePlayer;
+    private MediaPlayer sfxPlayer;
+
+    // --- Programmatic UI ---
+    private FrameLayout rootLayout;
+    private RiverCanvasView gameCanvasView;
+    private LinearLayout controlHudLayout;
+    private LinearLayout raceHudLayout;
+    private TextView hudInfoText;
+    private TextView raceHudText;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        initTextToSpeech();
-        initMediaPlayers();
-        bangunUiDasar();
-        renderLayar();
+        tts = new TextToSpeech(this, this);
+        initAmbientAndEngineAudio();
+        spawnInitialObstacles();
 
-        waktuTerakhirMs = System.currentTimeMillis();
-        handler.post(gameLoop);
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(Color.parseColor("#0B3C5D"));
 
-        ucap("Kamu berada di dalam rumah. Ada kamar, ruang santai, pasang bubu, masuk ke perahu, dan keluar dari game.", true);
+        gameCanvasView = new RiverCanvasView(this);
+        rootLayout.addView(gameCanvasView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        buildBoatControlHud();
+        buildRaceHud();
+
+        setContentView(rootLayout);
+        switchMode(ScreenMode.BOAT_CONTROL);
+
+        startGameLoop();
     }
 
-    private void initTextToSpeech() {
-        tts = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("id", "ID"));
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.getDefault());
+    private void initAmbientAndEngineAudio() {
+        riverPlayer = createRawPlayer("sungai", true);
+        enginePlayer = createRawPlayer("mesin", true);
+        if (soundEnabled && riverPlayer != null) {
+            try {
+                riverPlayer.start();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private MediaPlayer createRawPlayer(String rawName, boolean looping) {
+        try {
+            int resId = getResources().getIdentifier(rawName, "raw", getPackageName());
+            if (resId != 0) {
+                MediaPlayer mp = MediaPlayer.create(this, resId);
+                if (mp != null) {
+                    mp.setLooping(looping);
+                    return mp;
                 }
-                tts.setSpeechRate(kecepatanTts);
-                tts.setPitch(nadaSuara);
-                ttsSiap = true;
             }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void playOneShotSound(String rawName) {
+        if (!soundEnabled) return;
+        try {
+            int resId = getResources().getIdentifier(rawName, "raw", getPackageName());
+            if (resId != 0) {
+                if (sfxPlayer != null) {
+                    sfxPlayer.release();
+                    sfxPlayer = null;
+                }
+                sfxPlayer = MediaPlayer.create(this, resId);
+                if (sfxPlayer != null) {
+                    sfxPlayer.setLooping(false);
+                    sfxPlayer.start();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void speak(String text) {
+        if (ttsEnabled && ttsReady && tts != null && text != null && !text.isEmpty()) {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "BOAT_TTS_" + System.currentTimeMillis());
+        }
+    }
+
+    @Override
+    public void onInit(int status) {
+        if (status == TextToSpeech.SUCCESS) {
+            int langResult = tts.setLanguage(new Locale("id", "ID"));
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(Locale.getDefault());
+            }
+            ttsReady = true;
+            speak("Mode kontrol perahu aktif. Nyalakan mesin untuk mulai melaju.");
+        }
+    }
+
+    private String getCurrentRiverName() {
+        float stepMeters = riverSegmentKmStep * 1000f;
+        int idx = Math.max(0, (int) (Math.abs(distanceMeters) / stepMeters)) % RIVER_NAMES.length;
+        return RIVER_NAMES[idx];
+    }
+
+    private void spawnInitialObstacles() {
+        obstacles.clear();
+        for (int i = 1; i <= 12; i++) {
+            float yPos = distanceMeters + i * 75f;
+            boolean tree = random.nextBoolean();
+            float lane = (random.nextFloat() * 1.2f) - 0.6f;
+            float rivalSpeed = tree ? 0f : (8f + random.nextFloat() * 7f);
+            obstacles.add(new Obstacle(yPos, lane, tree, rivalSpeed));
+        }
+    }
+
+    private void buildBoatControlHud() {
+        controlHudLayout = new LinearLayout(this);
+        controlHudLayout.setOrientation(LinearLayout.VERTICAL);
+        controlHudLayout.setPadding(20, 20, 20, 20);
+
+        hudInfoText = new TextView(this);
+        hudInfoText.setTextColor(Color.WHITE);
+        hudInfoText.setTextSize(14f);
+        hudInfoText.setTypeface(Typeface.MONOSPACE);
+        hudInfoText.setBackgroundColor(Color.parseColor("#AA072238"));
+        hudInfoText.setPadding(16, 12, 16, 12);
+        controlHudLayout.addView(hudInfoText);
+
+        // Top action row: Dashboard, Pilih Tujuan, Nyalakan Mesin, Keluar
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setPadding(0, 12, 0, 0);
+
+        Button btnDashboard = makeButton("Dasbor Perahu", "#1565C0", v -> showDashboardDialog());
+        Button btnDestination = makeButton("Pilih Tujuan", "#00838F", v -> showDestinationDialog());
+        Button btnEngine = makeButton("Nyalakan Mesin", "#2E7D32", v -> toggleEngine());
+        Button btnExit = makeButton("Keluar", "#C62828", v -> exitGame());
+
+        topRow.addView(btnDashboard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(spacer(8));
+        topRow.addView(btnDestination, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(spacer(8));
+        topRow.addView(btnEngine, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(spacer(8));
+        topRow.addView(btnExit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+
+        controlHudLayout.addView(topRow);
+
+        // Spacer pushing controls to bottom
+        View flexSpacer = new View(this);
+        LinearLayout.LayoutParams flexParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        );
+        controlHudLayout.addView(flexSpacer, flexParams);
+
+        // Steering row: Kiri, Putar Balik, Kanan
+        LinearLayout steerRow = new LinearLayout(this);
+        steerRow.setOrientation(LinearLayout.HORIZONTAL);
+        steerRow.setPadding(0, 0, 0, 12);
+
+        Button btnLeft = makeHoldButton("KIRI", "#0277BD",
+                () -> leftHeld = true,
+                () -> leftHeld = false);
+        Button btnUTurn = makeButton("PUTAR BALIK", "#6A1B9A", v -> doUTurn());
+        Button btnRight = makeHoldButton("KANAN", "#0277BD",
+                () -> rightHeld = true,
+                () -> rightHeld = false);
+
+        steerRow.addView(btnLeft, new LinearLayout.LayoutParams(0, 120, 1f));
+        steerRow.addView(spacer(12));
+        steerRow.addView(btnUTurn, new LinearLayout.LayoutParams(0, 120, 1f));
+        steerRow.addView(spacer(12));
+        steerRow.addView(btnRight, new LinearLayout.LayoutParams(0, 120, 1f));
+        controlHudLayout.addView(steerRow);
+
+        // Throttle & Brake row: Tekan & Tahan Gas / Rem
+        LinearLayout throttleRow = new LinearLayout(this);
+        throttleRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnBrake = makeHoldButton("REM (TAHAN)", "#D84315",
+                () -> brakeHeld = true,
+                () -> brakeHeld = false);
+        Button btnGas = makeHoldButton("GAS (TAHAN)", "#2E7D32",
+                () -> gasHeld = true,
+                () -> gasHeld = false);
+
+        throttleRow.addView(btnBrake, new LinearLayout.LayoutParams(0, 130, 1f));
+        throttleRow.addView(spacer(14));
+        throttleRow.addView(btnGas, new LinearLayout.LayoutParams(0, 130, 1.4f));
+        controlHudLayout.addView(throttleRow);
+
+        rootLayout.addView(controlHudLayout, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    private void buildRaceHud() {
+        raceHudLayout = new LinearLayout(this);
+        raceHudLayout.setOrientation(LinearLayout.VERTICAL);
+        raceHudLayout.setPadding(20, 20, 20, 20);
+        raceHudLayout.setVisibility(View.GONE);
+
+        raceHudText = new TextView(this);
+        raceHudText.setTextColor(Color.WHITE);
+        raceHudText.setTextSize(15f);
+        raceHudText.setTypeface(Typeface.MONOSPACE);
+        raceHudText.setBackgroundColor(Color.parseColor("#CC3E1000"));
+        raceHudText.setPadding(16, 12, 16, 12);
+        raceHudLayout.addView(raceHudText);
+
+        Button btnAbortRace = makeButton("Keluar Balapan", "#B71C1C", v -> finishRace(false));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        p.topMargin = 10;
+        raceHudLayout.addView(btnAbortRace, p);
+
+        View flexSpacer = new View(this);
+        raceHudLayout.addView(flexSpacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ));
+
+        LinearLayout raceSteer = new LinearLayout(this);
+        raceSteer.setOrientation(LinearLayout.HORIZONTAL);
+        Button rLeft = makeHoldButton("KIRI", "#0277BD", () -> leftHeld = true, () -> leftHeld = false);
+        Button rRight = makeHoldButton("KANAN", "#0277BD", () -> rightHeld = true, () -> rightHeld = false);
+        Button rGas = makeHoldButton("NGEBUT (GAS)", "#E65100", () -> gasHeld = true, () -> gasHeld = false);
+
+        raceSteer.addView(rLeft, new LinearLayout.LayoutParams(0, 125, 1f));
+        raceSteer.addView(spacer(10));
+        raceSteer.addView(rRight, new LinearLayout.LayoutParams(0, 125, 1f));
+        raceSteer.addView(spacer(10));
+        raceSteer.addView(rGas, new LinearLayout.LayoutParams(0, 125, 1.3f));
+        raceHudLayout.addView(raceSteer);
+
+        rootLayout.addView(raceHudLayout, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    private View spacer(int widthDp) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(widthDp, 1));
+        return v;
+    }
+
+    private Button makeButton(String text, String hexColor, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(12f);
+        b.setBackgroundColor(Color.parseColor(hexColor));
+        b.setOnClickListener(listener);
+        return b;
+    }
+
+    private Button makeHoldButton(String text, String hexColor, Runnable onDown, Runnable onUp) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackgroundColor(Color.parseColor(hexColor));
+        b.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                v.setPressed(true);
+                onDown.run();
+                return true;
+            } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                v.setPressed(false);
+                onUp.run();
+                return true;
+            }
+            return false;
         });
+        return b;
     }
 
-    private void initMediaPlayers() {
-        mpMesin = createLoopingPlayer(R.raw.mesin);
-        panggilSuaraSungai(modeSaatIni == ModeLayar.RUMAH);
-    }
-
-    private MediaPlayer createLoopingPlayer(int resId) {
-        try {
-            MediaPlayer mp = MediaPlayer.create(this, resId);
-            if (mp != null) {
-                mp.setLooping(true);
-                mp.setVolume(0.0f, 0.0f);
-            }
-            return mp;
-        } catch (Exception e) {
-            return null;
+    private void switchMode(ScreenMode mode) {
+        currentMode = mode;
+        if (mode == ScreenMode.BOAT_CONTROL) {
+            controlHudLayout.setVisibility(View.VISIBLE);
+            raceHudLayout.setVisibility(View.GONE);
+            raceActive = false;
+        } else if (mode == ScreenMode.RACE_MODE) {
+            controlHudLayout.setVisibility(View.GONE);
+            raceHudLayout.setVisibility(View.VISIBLE);
+            startBoatRace();
+        } else {
+            controlHudLayout.setVisibility(View.GONE);
+            raceHudLayout.setVisibility(View.GONE);
         }
     }
 
-    // Suara sungai normal (speed & pitch normal 1.0f), pelan saat di rumah, normal saat di perahu/pasang bubu
-    private void panggilSuaraSungai(boolean suaraJauhDiRumah) {
-        try {
-            if (mpSungai == null) {
-                mpSungai = MediaPlayer.create(this, R.raw.sungai);
-                if (mpSungai != null) {
-                    mpSungai.setLooping(true);
-                }
+    private void toggleEngine() {
+        if (!engineOn) {
+            if (fuel <= 0f) {
+                Toast.makeText(this, "Bensin habis! Arahkan ke Tempat Isi Bensin Perahu.", Toast.LENGTH_SHORT).show();
+                speak("Bensin habis. Silakan isi bensin terlebih dahulu.");
+                return;
             }
-            if (mpSungai == null) return;
-
-            float vol = suaraJauhDiRumah ? (0.12f * volumeEfek) : (0.80f * volumeEfek);
-            mpSungai.setVolume(vol, vol);
-            terapkanSpeedDanPitch(mpSungai, 1.0f, 1.0f);
-
-            if (!mpSungai.isPlaying()) {
-                mpSungai.start();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void mainkanEfekSekali(int resId) {
-        try {
-            if (mpEfek != null) {
-                mpEfek.release();
-                mpEfek = null;
-            }
-            mpEfek = MediaPlayer.create(this, resId);
-            if (mpEfek != null) {
-                mpEfek.setVolume(volumeEfek, volumeEfek);
-                terapkanSpeedDanPitch(mpEfek, 1.0f, 1.0f);
-                mpEfek.setOnCompletionListener(mp -> {
-                    try {
-                        mp.release();
-                    } catch (Exception ignored) {
-                    }
-                    if (mp == mpEfek) {
-                        mpEfek = null;
-                    }
-                });
-                mpEfek.start();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void terapkanSpeedDanPitch(MediaPlayer mp, float speed, float pitch) {
-        if (mp == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                PlaybackParams params = new PlaybackParams();
-                params.setSpeed(Math.max(0.25f, Math.min(2.5f, speed)));
-                params.setPitch(Math.max(0.5f, Math.min(2.0f, pitch)));
-                mp.setPlaybackParams(params);
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private void ucap(String teks, boolean potongAntrean) {
-        if (tvStatusRingkas != null) {
-            tvStatusRingkas.setText(teks);
-            tvStatusRingkas.announceForAccessibility(teks);
-        }
-        if (ttsSiap && tts != null) {
-            try {
-                tts.setSpeechRate(kecepatanTts);
-                tts.setPitch(nadaSuara);
-                int mode = potongAntrean ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                tts.speak(teks, mode, null, "audio_game_v2");
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    // Kecepatan maksimal: 80 km/jam hingga 200 km/jam
-    private double hitungKecepatanMaksKmh() {
-        int bonus = (levelMesin - 1) + (levelMoncong - 1) + (levelBaling - 1) + (levelBody - 1);
-        return Math.min(200.0, 80.0 + (bonus * 7.5));
-    }
-
-    private int hitungKapasitasKursi() {
-        return 1 + levelKursi;
-    }
-
-    private long hitungBiayaUpgrade(String bagian, int levelSaatIni) {
-        if (levelSaatIni >= 5) return 0L;
-        long dasar = "mesin".equals(bagian) ? 3_000_000L : 2_000_000L;
-        return dasar + ((long) (levelSaatIni - 1) * 1_000_000L);
-    }
-
-    private void updateSimulasi(double dt) {
-        tickCounter++;
-        boolean sedangDiRumah = (modeSaatIni == ModeLayar.RUMAH
-                || modeSaatIni == ModeLayar.KAMAR
-                || modeSaatIni == ModeLayar.RUANG_SANTAI
-                || modeSaatIni == ModeLayar.PASANG_BUBU);
-
-        if (sedangDiRumah) {
-            kecepatanKmh = 0.0;
-            speedMesinSaatIni = 1.0f;
-            if (mpMesin != null) {
+            engineOn = true;
+            playOneShotSound("mesin");
+            if (soundEnabled && enginePlayer != null) {
                 try {
-                    if (mpMesin.isPlaying()) {
-                        mpMesin.pause();
-                    }
-                } catch (Exception ignored) {
-                }
+                    enginePlayer.start();
+                } catch (Exception ignored) {}
             }
-            panggilSuaraSungai(modeSaatIni != ModeLayar.PASANG_BUBU);
+            speak("Mesin perahu dinyalakan.");
+            Toast.makeText(this, "Mesin perahu menyala (mesin.mp3)", Toast.LENGTH_SHORT).show();
+        } else {
+            engineOn = false;
+            speedMps = 0f;
+            if (enginePlayer != null && enginePlayer.isPlaying()) {
+                try {
+                    enginePlayer.pause();
+                } catch (Exception ignored) {}
+            }
+            speak("Mesin perahu dimatikan.");
+        }
+    }
+
+    private void doUTurn() {
+        headingReversed = !headingReversed;
+        speedMps *= 0.35f;
+        String msg = headingReversed ? "Perahu putar balik menuju hulu." : "Perahu menghadap ke depan.";
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        speak(msg);
+    }
+
+    private void startGameLoop() {
+        lastFrameTime = System.nanoTime();
+        loopHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                long now = System.nanoTime();
+                float dt = Math.min(0.1f, (now - lastFrameTime) / 1_000_000_000f);
+                lastFrameTime = now;
+
+                updateSimulation(dt);
+                gameCanvasView.invalidate();
+                updateHudTexts();
+
+                loopHandler.postDelayed(this, 16); // ~60 FPS
+            }
+        }, 16);
+    }
+
+    private void updateSimulation(float dt) {
+        if (currentMode == ScreenMode.RACE_MODE && raceActive) {
+            updateRace(dt);
             return;
         }
 
-        if (sedangMenungguMulaiBalap || perahuBocor || !mesinHidup) {
-            kecepatanKmh = Math.max(0.0, kecepatanKmh - 45.0 * dt);
-            updateSuaraMesin(dt);
-            panggilSuaraSungai(false);
+        if (currentMode != ScreenMode.BOAT_CONTROL) {
             return;
         }
 
-        double maxKmh = hitungKecepatanMaksKmh();
+        // Steering
+        float steerSpeed = 1.4f + (bowLevel - 1) * 0.15f;
+        if (leftHeld) boatLane -= steerSpeed * dt;
+        if (rightHeld) boatLane += steerSpeed * dt;
+        boatLane = Math.max(-0.72f, Math.min(0.72f, boatLane));
 
-        if (bensinPersen > 0.0) {
-            if (gasDitekan) {
-                double akselerasi = 28.0 + (levelMesin * 5.0) + (levelBaling * 3.0);
-                kecepatanKmh = Math.min(maxKmh, kecepatanKmh + akselerasi * dt);
-                bensinPersen = Math.max(0.0, bensinPersen - (0.30 * dt));
-            } else if (remDitekan) {
-                kecepatanKmh = Math.max(0.0, kecepatanKmh - 50.0 * dt);
+        // Speed & engine
+        float maxSpeed = 16f + (engineLevel - 1) * 3.5f + (propellerLevel - 1) * 2.0f;
+        float accel = 11f + (engineLevel - 1) * 2.5f;
+
+        if (engineOn && fuel > 0f && hunger > 2f) {
+            if (gasHeld) {
+                speedMps += accel * dt;
+                fuel = Math.max(0f, fuel - 0.55f * dt);
+                hunger = Math.max(0f, hunger - 0.25f * dt);
             } else {
-                double hambatanAir = Math.max(5.0, 15.0 - (levelMoncong * 1.6));
-                kecepatanKmh = Math.max(0.0, kecepatanKmh - hambatanAir * dt);
+                speedMps -= 4.5f * dt;
+            }
+            if (brakeHeld) {
+                speedMps -= 18f * dt;
             }
         } else {
-            kecepatanKmh = Math.max(0.0, kecepatanKmh - 40.0 * dt);
-            if (tickCounter % 50 == 0) {
-                ucap("Bensin habis! Perahu melambat. Pilih tujuan ke lokasi beli bensin perahu.", false);
+            if (fuel <= 0f && engineOn) {
+                engineOn = false;
+                speak("Perhatian, bensin habis. Mesin mati otomatis.");
+            }
+            speedMps -= 7f * dt;
+        }
+
+        speedMps = Math.max(0f, Math.min(maxSpeed, speedMps));
+
+        float dir = headingReversed ? -1f : 1f;
+        distanceMeters += speedMps * dir * dt;
+        if (distanceMeters < 0f) distanceMeters = 0f;
+
+        // River name change announcement every 1 km or 5 km
+        float stepMeters = riverSegmentKmStep * 1000f;
+        int riverIdx = (int) (distanceMeters / stepMeters) % RIVER_NAMES.length;
+        if (riverIdx != lastRiverIndex) {
+            lastRiverIndex = riverIdx;
+            String rName = RIVER_NAMES[riverIdx];
+            speak("Memasuki wilayah " + rName);
+        }
+
+        // Auto-navigation arrival check
+        if (activeDestination != DestinationType.NONE) {
+            float remaining = activeDestination.targetDistanceMeters - distanceMeters;
+            if (Math.abs(remaining) <= 18f) {
+                speedMps = 0f;
+                gasHeld = false;
+                brakeHeld = false;
+                DestinationType reached = activeDestination;
+                activeDestination = DestinationType.NONE;
+                speak("Anda telah tiba di " + reached.title);
+                openDestinationArrivalScreen(reached);
             }
         }
 
-        double meterPerDetik = (kecepatanKmh / 3.6) * 2.5;
-        double deltaJarak = meterPerDetik * dt;
+        // Obstacles: perahu di depan & pohon tumbang
+        Iterator<Obstacle> it = obstacles.iterator();
+        while (it.hasNext()) {
+            Obstacle obs = it.next();
+            if (!obs.isTree) {
+                obs.yWorld += obs.speedMps * dt;
+            }
 
-        if (!sedangBalapan && deltaJarak > 0.0) {
-            if (tujuanPangkalanAktif != null) {
-                jarakKeTujuan = Math.max(0.0, jarakKeTujuan - deltaJarak);
-                if (tickCounter % 35 == 0) {
-                    arahSungai = random.nextInt(3) - 1;
-                    String arahKata = arahSungai == -1 ? "belok kiri" : (arahSungai == 1 ? "belok kanan" : "lurus");
-                    ucap("Map otomatis aktif: menuju " + tujuanPangkalanAktif.namaPangkalan + ", sungai " + arahKata + ", sisa " + (int) jarakKeTujuan + " meter.", false);
+            float dy = obs.yWorld - distanceMeters;
+            if (!obs.announced && dy > 10f && dy < 75f) {
+                obs.announced = true;
+                String sideAdvice = obs.laneOffset >= 0f
+                        ? "Awas di depan, lewat sebelah kiri!"
+                        : "Awas di depan, lewat sebelah kanan!";
+                if (obs.isTree) {
+                    speak("Ada pohon tumbang di depan. " + sideAdvice);
+                } else {
+                    speak("Ada perahu di depan. Siap-siap menyalip. " + sideAdvice);
                 }
-                if (jarakKeTujuan <= 5.0) {
-                    sampaiDiPangkalanTujuan();
-                    return;
-                }
-            } else if (modeArenaBalapAktif && jarakKeTujuan > 0.0) {
-                jarakKeTujuan = Math.max(0.0, jarakKeTujuan - deltaJarak);
-                if (jarakKeTujuan <= 5.0) {
-                    jarakKeTujuan = 0.0;
-                    modeArenaBalapAktif = false;
-                    mulaiHitunganMundurBalapan();
-                    return;
-                }
+            }
+
+            if (Math.abs(dy) < 5.5f && Math.abs(obs.laneOffset - boatLane) < 0.34f) {
+                float armorReduction = 1f - Math.min(0.65f, (hullArmorLevel - 1) * 0.14f);
+                float damage = (obs.isTree ? 16f : 10f) * armorReduction;
+                hullCondition = Math.max(0f, hullCondition - damage);
+                speedMps *= 0.45f;
+                playOneShotSound("tabrak");
+                speak(obs.isTree ? "Menabrak pohon tumbang!" : "Menabrak perahu lain!");
+                obs.yWorld = distanceMeters + 140f;
+                obs.laneOffset = (random.nextFloat() * 1.2f) - 0.6f;
+                obs.announced = false;
+            }
+
+            if (dy < -40f) {
+                obs.yWorld = distanceMeters + 450f + random.nextFloat() * 250f;
+                obs.laneOffset = (random.nextFloat() * 1.2f) - 0.6f;
+                obs.announced = false;
             }
         }
+    }
 
-        if (sedangBalapan && deltaJarak > 0.0) {
-            jarakBalapanDitempuh += deltaJarak;
-            if (tickCounter % 45 == 0) {
-                int sisa = Math.max(0, (int) (TARGET_JARAK_BALAP - jarakBalapanDitempuh));
-                ucap("Balapan berjalan! Kecepatan " + (int) kecepatanKmh + " km per jam. Sisa jarak " + sisa + " meter.", false);
+    private void updateHudTexts() {
+        String riverName = getCurrentRiverName();
+        String routeInfo = (activeDestination == DestinationType.NONE)
+                ? "Peta: Tidak ada tujuan aktif"
+                : String.format(Locale.US, "Peta Otomatis -> %s (%.0f m lagi)",
+                        activeDestination.title,
+                        Math.max(0f, activeDestination.targetDistanceMeters - distanceMeters));
+
+        hudInfoText.setText(String.format(Locale.US,
+                "%s | Jarak: %.0f m | Kec: %.0f km/j\n" +
+                "Uang: Rp %,d | Bensin: %.0f%% | Kondisi: %.0f%% | Lapar: %.0f%%\n" +
+                "%s | Mesin: %s",
+                riverName,
+                distanceMeters,
+                speedMps * 3.6f,
+                money,
+                fuel,
+                hullCondition,
+                hunger,
+                routeInfo,
+                engineOn ? "NYALA" : "MATI"
+        ));
+    }
+
+    // --- Destination Picker (Peta Otomatis) ---
+    private void showDestinationDialog() {
+        DestinationType[] options = {
+                DestinationType.RUMAH_POHON,
+                DestinationType.BENGKEL_SERVIS,
+                DestinationType.BENGKEL_MODIF,
+                DestinationType.SPBU_PERAHU,
+                DestinationType.WARUNG_SUNGAI,
+                DestinationType.TEMPAT_BALAP
+        };
+        String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) {
+            float diff = Math.abs(options[i].targetDistanceMeters - distanceMeters);
+            labels[i] = String.format(Locale.US, "%s (%.0f m)", options[i].title, diff);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Peta Otomatis - Pilih Tujuan")
+                .setItems(labels, (dialog, which) -> {
+                    activeDestination = options[which];
+                    if (!engineOn && fuel > 0f) {
+                        toggleEngine();
+                    }
+                    float diff = activeDestination.targetDistanceMeters - distanceMeters;
+                    if (diff < 0f && !headingReversed) {
+                        doUTurn();
+                    }
+                    String msg = "Peta otomatis aktif menuju " + activeDestination.title + ". Ikuti alur sungai.";
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                    speak(msg);
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    // --- Arrival Screens per Destination ---
+    private void openDestinationArrivalScreen(DestinationType dest) {
+        switch (dest) {
+            case RUMAH_POHON:
+                showRumahPohonDialog();
+                break;
+            case BENGKEL_SERVIS:
+                showBengkelServisDialog();
+                break;
+            case BENGKEL_MODIF:
+                showBengkelModifDialog();
+                break;
+            case SPBU_PERAHU:
+                showSpbuDialog();
+                break;
+            case WARUNG_SUNGAI:
+                showWarungDialog();
+                break;
+            case TEMPAT_BALAP:
+                showRaceStartDialog();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void showRumahPohonDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+
+        TextView status = new TextView(this);
+        status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
+                energy, hunger, money));
+        box.addView(status);
+
+        Button btnSleep = makeButton("Tidur (Pulihkan Tenaga 100%)", "#3949AB", v -> {
+            energy = 100f;
+            speak("Tidur nyenyak di rumah pohon. Tenaga pulih penuh.");
+            status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
+                    energy, hunger, money));
+        });
+        Button btnDrink = makeButton("Minum Air Segar (Gratis)", "#0288D1", v -> {
+            energy = Math.min(100f, energy + 20f);
+            hunger = Math.min(100f, hunger + 10f);
+            speak("Minum air segar, badan terasa lebih bugar.");
+            status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
+                    energy, hunger, money));
+        });
+        Button btnEat = makeButton("Makan di Rumah Pohon (Rp 25.000)", "#2E7D32", v -> {
+            if (buyItem(25_000L)) {
+                hunger = Math.min(100f, hunger + 45f);
+                energy = Math.min(100f, energy + 20f);
+                speak("Makan nikmat di rumah pohon.");
+                status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
+                        energy, hunger, money));
             }
-            if (jarakBalapanDitempuh >= TARGET_JARAK_BALAP) {
-                selesaiBalapanMenang();
+        });
+
+        box.addView(btnSleep);
+        box.addView(btnDrink);
+        box.addView(btnEat);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Rumah Pohon")
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> {
+                    speak("Kembali ke perahu.");
+                    switchMode(ScreenMode.BOAT_CONTROL);
+                })
+                .show();
+    }
+
+    private void showBengkelServisDialog() {
+        float missing = 100f - hullCondition;
+        long cost = Math.max(15_000L, (long) (missing * 3_000L));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Bengkel Servis Perahu")
+                .setMessage(String.format(Locale.US,
+                        "Kondisi perahu saat ini: %.0f%%\nBiaya servis penuh: Rp %,d\nUang Anda: Rp %,d",
+                        hullCondition, cost, money))
+                .setCancelable(false)
+                .setPositiveButton("Servis Perahu", (d, w) -> {
+                    if (buyItem(cost)) {
+                        hullCondition = 100f;
+                        speak("Perahu selesai diservis. Kondisi 100 persen.");
+                    }
+                    switchMode(ScreenMode.BOAT_CONTROL);
+                })
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .show();
+    }
+
+    private void showBengkelModifDialog() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+        sv.addView(box);
+
+        TextView info = new TextView(this);
+        info.setText(String.format(Locale.US,
+                "Uang: Rp %,d | Baling-baling Lv.%d | Moncong Lv.%d | Mesin Lv.%d | Armor Body Lv.%d",
+                money, propellerLevel, bowLevel, engineLevel, hullArmorLevel));
+        box.addView(info);
+
+        box.addView(makeButton("Upgrade Baling-Baling (+Kecepatan) - Rp 250.000", "#00838F", v -> {
+            if (buyItem(250_000L)) {
+                propellerLevel++;
+                speak("Baling-baling berhasil diupgrade ke level " + propellerLevel);
+            }
+        }));
+        box.addView(makeButton("Upgrade Moncong Perahu (+Belok) - Rp 220.000", "#0277BD", v -> {
+            if (buyItem(220_000L)) {
+                bowLevel++;
+                speak("Moncong perahu berhasil diupgrade ke level " + bowLevel);
+            }
+        }));
+        box.addView(makeButton("Upgrade Mesin Perahu (+Tenaga) - Rp 400.000", "#2E7D32", v -> {
+            if (buyItem(400_000L)) {
+                engineLevel++;
+                speak("Mesin perahu berhasil diupgrade ke level " + engineLevel);
+            }
+        }));
+        box.addView(makeButton("Perkuat Body Perahu (Armor) - Rp 300.000", "#5D4037", v -> {
+            if (buyItem(300_000L)) {
+                hullArmorLevel++;
+                hullCondition = 100f;
+                speak("Body perahu berhasil diperkuat.");
+            }
+        }));
+        box.addView(makeButton("Ganti Cat Body Perahu - Rp 100.000", "#AD1457", v -> {
+            if (buyItem(100_000L)) {
+                colorIndex = (colorIndex + 1) % availableColors.length;
+                bodyColor = availableColors[colorIndex];
+                speak("Cat body perahu berhasil diganti.");
+            }
+        }));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Bengkel Modif Perahu")
+                .setView(sv)
+                .setCancelable(false)
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .show();
+    }
+
+    private void showSpbuDialog() {
+        float needed = 100f - fuel;
+        long cost = Math.max(10_000L, (long) (needed * 2_000L));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Tempat Isi Bensin Perahu")
+                .setMessage(String.format(Locale.US,
+                        "Bensin saat ini: %.0f%%\nBiaya isi penuh: Rp %,d\nUang Anda: Rp %,d",
+                        fuel, cost, money))
+                .setCancelable(false)
+                .setPositiveButton("Isi Bensin Penuh", (d, w) -> {
+                    if (buyItem(cost)) {
+                        fuel = 100f;
+                        speak("Bensin perahu sudah penuh.");
+                    }
+                    switchMode(ScreenMode.BOAT_CONTROL);
+                })
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .show();
+    }
+
+    private void showWarungDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+
+        box.addView(makeButton("Beli Mie Goreng (+Lapar 40, +Energi 20) - Rp 20.000", "#EF6C00", v -> {
+            if (buyItem(20_000L)) {
+                hunger = Math.min(100f, hunger + 40f);
+                energy = Math.min(100f, energy + 20f);
+                speak("Mantap, makan mie goreng di warung pinggir sungai.");
+            }
+        }));
+        box.addView(makeButton("Beli Nasi Goreng Spesial (+Lapar 60, +Energi 35) - Rp 35.000", "#2E7D32", v -> {
+            if (buyItem(35_000L)) {
+                hunger = Math.min(100f, hunger + 60f);
+                energy = Math.min(100f, energy + 35f);
+                speak("Nasi goreng spesial bikin kenyang dan bertenaga.");
+            }
+        }));
+        box.addView(makeButton("Beli Kopi & Gorengan (+Energi 30, +Lapar 15) - Rp 15.000", "#4E342E", v -> {
+            if (buyItem(15_000L)) {
+                energy = Math.min(100f, energy + 30f);
+                hunger = Math.min(100f, hunger + 15f);
+                speak("Kopi dan gorengan siap memulihkan stamina.");
+            }
+        }));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Warung Pinggir Sungai")
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .show();
+    }
+
+    private void showRaceStartDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Tempat Balap Perahu")
+                .setMessage("Siap balapan melawan perahu NPC yang ngebut? Hadiah juara Rp 750.000!")
+                .setCancelable(false)
+                .setPositiveButton("Mulai Balapan!", (d, w) -> switchMode(ScreenMode.RACE_MODE))
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .show();
+    }
+
+    private void startBoatRace() {
+        raceActive = true;
+        racePlayerMeters = 0f;
+        boatLane = 0f;
+        speedMps = 6f;
+        engineOn = true;
+        playOneShotSound("mesin");
+
+        rivals.clear();
+        rivals.add(new RivalsBoat("NPC Kilat", 0f, -0.45f, 17.5f + engineLevel * 1.4f, Color.RED));
+        rivals.add(new RivalsBoat("NPC Badai", 0f, 0.0f, 16.5f + engineLevel * 1.4f, Color.YELLOW));
+        rivals.add(new RivalsBoat("NPC Arus", 0f, 0.45f, 18.2f + engineLevel * 1.4f, Color.MAGENTA));
+
+        speak("Balapan perahu dimulai! Gas penuh dan atur strategi belok!");
+    }
+
+    private void updateRace(float dt) {
+        if (leftHeld) boatLane -= 1.6f * dt;
+        if (rightHeld) boatLane += 1.6f * dt;
+        boatLane = Math.max(-0.72f, Math.min(0.72f, boatLane));
+
+        float playerMax = 19f + (engineLevel - 1) * 3.5f + (propellerLevel - 1) * 2.2f;
+        if (gasHeld && fuel > 0f) {
+            speedMps += 14f * dt;
+            fuel = Math.max(0f, fuel - 0.6f * dt);
+        } else {
+            speedMps -= 5f * dt;
+        }
+        speedMps = Math.max(0f, Math.min(playerMax, speedMps));
+        racePlayerMeters += speedMps * dt;
+
+        for (RivalsBoat r : rivals) {
+            float surge = (random.nextFloat() - 0.35f) * 3.0f;
+            r.progressMeters += Math.max(8f, r.maxSpeed + surge) * dt;
+        }
+
+        raceHudText.setText(String.format(Locale.US,
+                "BALAPAN PERAHU | Jarak: %.0f / %.0f m | Kec: %.0f km/j",
+                racePlayerMeters, raceLengthMeters, speedMps * 3.6f));
+
+        if (racePlayerMeters >= raceLengthMeters) {
+            finishRace(true);
+            return;
+        }
+
+        for (RivalsBoat r : rivals) {
+            if (r.progressMeters >= raceLengthMeters) {
+                finishRace(false);
                 return;
             }
         }
-
-        if (kecepatanKmh > 15.0 && tickCounter % 42 == 0) {
-            if (random.nextInt(100) < 22) {
-                boolean perahuLain = random.nextBoolean();
-                String rintangan = perahuLain ? "perahu lain di depan" : "batang pohon di depan";
-                if (random.nextInt(100) < 42) {
-                    terjadiTabrakan(rintangan);
-                } else {
-                    ucap("Hati-hati ada " + rintangan + "! Segera belok kiri atau belok kanan untuk menyalip dan menghindar.", false);
-                }
-            }
-        }
-
-        updateSuaraMesin(dt);
-        panggilSuaraSungai(false);
     }
 
-    // Mengubah speed & pitch suara mesin sesuai gas dan rem
-    private void updateSuaraMesin(double dt) {
-        if (mpMesin == null) return;
+    private void finishRace(boolean playerWon) {
+        raceActive = false;
+        speedMps = 0f;
+        gasHeld = false;
 
-        if (!mesinHidup) {
-            speedMesinSaatIni = Math.max(0.5f, speedMesinSaatIni - (float) (1.2f * dt));
-            terapkanSpeedDanPitch(mpMesin, speedMesinSaatIni, nadaSuara);
-            mpMesin.setVolume(0.0f, 0.0f);
-            try {
-                if (mpMesin.isPlaying()) {
-                    mpMesin.pause();
-                }
-            } catch (Exception ignored) {
+        if (playerWon) {
+            long prize = 750_000L;
+            money += prize;
+            playOneShotSound("beli");
+            speak("Selamat, Anda menang balapan perahu dan mendapat hadiah tujuh ratus lima puluh ribu rupiah.");
+            new AlertDialog.Builder(this)
+                    .setTitle("Menang Balapan!")
+                    .setMessage(String.format(Locale.US, "Strategi Anda mantap! Hadiah: +Rp %,d", prize))
+                    .setCancelable(false)
+                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                    .show();
+        } else {
+            speak("Balapan berakhir. Kalah kali ini, coba tingkatkan modif dan strategi.");
+            new AlertDialog.Builder(this)
+                    .setTitle("Belum Menang")
+                    .setMessage("Perahu lawan melesat lebih dulu. Upgrade mesin/baling-baling atau coba lagi!")
+                    .setCancelable(false)
+                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                    .show();
+        }
+    }
+
+    private boolean buyItem(long price) {
+        if (money < price) {
+            Toast.makeText(this, "Uang tidak cukup!", Toast.LENGTH_SHORT).show();
+            speak("Uang tidak cukup untuk transaksi ini.");
+            return false;
+        }
+        money -= price;
+        playOneShotSound("beli");
+        Toast.makeText(this, String.format(Locale.US, "Pembelian berhasil (-Rp %,d)", price), Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
+    // --- Dashboard (Pengaturan TTS, Audio, Bensin, Kondisi, Kelaparan, Mesin) ---
+    private void showDashboardDialog() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+        sv.addView(box);
+
+        TextView stats = new TextView(this);
+        stats.setText(String.format(Locale.US,
+                "Uang: Rp %,d\n" +
+                "Bensin Perahu: %.0f%%\n" +
+                "Kondisi Perahu: %.0f%%\n" +
+                "Kelaparan (Kenyang): %.0f%%\n" +
+                "Energi: %.0f%%\n" +
+                "Sungai Saat Ini: %s\n" +
+                "Mesin: %s | TTS: %s | Suara: %s | Segmen Sungai: %d km",
+                money, fuel, hullCondition, hunger, energy,
+                getCurrentRiverName(),
+                engineOn ? "NYALA" : "MATI",
+                ttsEnabled ? "AKTIF" : "NONAKTIF",
+                soundEnabled ? "AKTIF" : "NONAKTIF",
+                riverSegmentKmStep));
+        stats.setPadding(0, 0, 0, 16);
+        box.addView(stats);
+
+        box.addView(makeButton(engineOn ? "Matikan Mesin Perahu" : "Nyalakan Mesin Perahu (mesin.mp3)", "#2E7D32", v -> {
+            toggleEngine();
+            stats.setText(refreshDashboardSummary());
+        }));
+
+        box.addView(makeButton("Pengaturan TTS (Aktif/Nonaktif)", "#1565C0", v -> {
+            ttsEnabled = !ttsEnabled;
+            Toast.makeText(this, "TTS: " + (ttsEnabled ? "Aktif" : "Nonaktif"), Toast.LENGTH_SHORT).show();
+            stats.setText(refreshDashboardSummary());
+        }));
+
+        box.addView(makeButton("Pengaturan Suara MP3 (Aktif/Nonaktif)", "#00838F", v -> {
+            soundEnabled = !soundEnabled;
+            if (!soundEnabled) {
+                if (riverPlayer != null && riverPlayer.isPlaying()) riverPlayer.pause();
+                if (enginePlayer != null && enginePlayer.isPlaying()) enginePlayer.pause();
+            } else {
+                if (riverPlayer != null) riverPlayer.start();
+                if (engineOn && enginePlayer != null) enginePlayer.start();
             }
-            return;
+            stats.setText(refreshDashboardSummary());
+        }));
+
+        box.addView(makeButton("Ganti Pergantian Nama Sungai (1 km / 5 km)", "#6A1B9A", v -> {
+            riverSegmentKmStep = (riverSegmentKmStep == 1) ? 5 : 1;
+            speak("Nama sungai berganti setiap " + riverSegmentKmStep + " kilometer.");
+            stats.setText(refreshDashboardSummary());
+        }));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Dasbor Perahu & Pengaturan")
+                .setView(sv)
+                .setPositiveButton("Tutup", null)
+                .show();
+    }
+
+    private String refreshDashboardSummary() {
+        return String.format(Locale.US,
+                "Uang: Rp %,d\n" +
+                "Bensin Perahu: %.0f%%\n" +
+                "Kondisi Perahu: %.0f%%\n" +
+                "Kelaparan (Kenyang): %.0f%%\n" +
+                "Energi: %.0f%%\n" +
+                "Sungai Saat Ini: %s\n" +
+                "Mesin: %s | TTS: %s | Suara: %s | Segmen Sungai: %d km",
+                money, fuel, hullCondition, hunger, energy,
+                getCurrentRiverName(),
+                engineOn ? "NYALA" : "MATI",
+                ttsEnabled ? "AKTIF" : "NONAKTIF",
+                soundEnabled ? "AKTIF" : "NONAKTIF",
+                riverSegmentKmStep);
+    }
+
+    private void exitGame() {
+        speak("Keluar dari game balap perahu. Sampai jumpa.");
+        finishAffinity();
+    }
+
+    @Override
+    protected void onDestroy() {
+        loopHandler.removeCallbacksAndMessages(null);
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        if (riverPlayer != null) {
+            riverPlayer.release();
+            riverPlayer = null;
+        }
+        if (enginePlayer != null) {
+            enginePlayer.release();
+            enginePlayer = null;
+        }
+        if (sfxPlayer != null) {
+            sfxPlayer.release();
+            sfxPlayer = null;
+        }
+        super.onDestroy();
+    }
+
+    // --- Custom River & Boat Renderer ---
+    private class RiverCanvasView extends View {
+        private final Paint waterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bankPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint boatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint treePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint markerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        RiverCanvasView(Context context) {
+            super(context);
+            waterPaint.setColor(Color.parseColor("#0D47A1"));
+            bankPaint.setColor(Color.parseColor("#1B5E20"));
+            treePaint.setColor(Color.parseColor("#4E342E"));
+            markerPaint.setColor(Color.parseColor("#FFD54F"));
+            markerPaint.setTextSize(34f);
+            markerPaint.setTypeface(Typeface.DEFAULT_BOLD);
         }
 
-        float targetSpeed;
-        if (gasDitekan) {
-            float rasioGas = (float) Math.min(1.0, kecepatanKmh / 180.0);
-            targetSpeed = 1.15f + (rasioGas * 0.95f);
-        } else if (remDitekan) {
-            targetSpeed = 0.85f;
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            canvas.drawRect(0, 0, w, h, waterPaint);
+
+            // Winding river banks
+            float posRef = (currentMode == ScreenMode.RACE_MODE) ? racePlayerMeters : distanceMeters;
+            Path leftBank = new Path();
+            Path rightBank = new Path();
+            leftBank.moveTo(0, h);
+            rightBank.moveTo(w, h);
+
+            for (int y = h; y >= 0; y -= 40) {
+                float worldOffset = (h - y) * 0.25f + posRef;
+                float curveShift = (float) Math.sin(worldOffset * 0.015f) * (w * 0.14f);
+                float riverHalfWidth = w * 0.34f;
+                float centerX = w * 0.5f + curveShift;
+
+                leftBank.lineTo(Math.max(20f, centerX - riverHalfWidth), y);
+                rightBank.lineTo(Math.min(w - 20f, centerX + riverHalfWidth), y);
+            }
+            leftBank.lineTo(0, 0);
+            rightBank.lineTo(w, 0);
+            leftBank.close();
+            rightBank.close();
+
+            canvas.drawPath(leftBank, bankPaint);
+            canvas.drawPath(rightBank, bankPaint);
+
+            // Destination marker on river
+            if (currentMode == ScreenMode.BOAT_CONTROL && activeDestination != DestinationType.NONE) {
+                float dy = activeDestination.targetDistanceMeters - distanceMeters;
+                if (dy > -50f && dy < 450f) {
+                    float screenY = h * 0.72f - (dy * 1.4f);
+                    canvas.drawText("TUJUAN: " + activeDestination.title, w * 0.22f, screenY, markerPaint);
+                }
+            }
+
+            if (currentMode == ScreenMode.BOAT_CONTROL) {
+                for (Obstacle obs : obstacles) {
+                    float dy = obs.yWorld - distanceMeters;
+                    if (dy > -40f && dy < 320f) {
+                        float screenY = h * 0.72f - (dy * 2.2f);
+                        float screenX = w * 0.5f + (obs.laneOffset * w * 0.28f);
+                        if (obs.isTree) {
+                            canvas.drawRoundRect(new RectF(screenX - 55, screenY - 14, screenX + 55, screenY + 14),
+                                    10, 10, treePaint);
+                        } else {
+                            boatPaint.setColor(Color.LTGRAY);
+                            drawBoatShape(canvas, screenX, screenY, 26f, 52f, false);
+                        }
+                    }
+                }
+            } else if (currentMode == ScreenMode.RACE_MODE) {
+                for (RivalsBoat r : rivals) {
+                    float dy = r.progressMeters - racePlayerMeters;
+                    if (dy > -60f && dy < 320f) {
+                        float screenY = h * 0.72f - (dy * 2.2f);
+                        float screenX = w * 0.5f + (r.laneOffset * w * 0.28f);
+                        boatPaint.setColor(r.color);
+                        drawBoatShape(canvas, screenX, screenY, 26f, 52f, false);
+                    }
+                }
+            }
+
+            // Player boat
+            float playerX = w * 0.5f + (boatLane * w * 0.28f);
+            float playerY = h * 0.72f;
+            boatPaint.setColor(bodyColor);
+            drawBoatShape(canvas, playerX, playerY, 30f, 60f, headingReversed);
+        }
+
+        private void drawBoatShape(Canvas canvas, float cx, float cy, float halfW, float halfH, boolean reversed) {
+            Path p = new Path();
+            if (!reversed) {
+                p.moveTo(cx, cy - halfH);
+                p.lineTo(cx + halfW, cy + halfH * 0.4f);
+                p.lineTo(cx + halfW * 0.7f, cy + halfH);
+                p.lineTo(cx - halfW * 0.7f, cy + halfH);
+                p.lineTo(cx - halfW, cy + halfH * 0.4f);
+            } else {
+                p.moveTo(cx, cy + halfH);
+                p.lineTo(cx + halfW, cy - halfH * 0.4f);
+                p.lineTo(cx + halfW * 0.7f, cy - halfH);
+                p.lineTo(cx - halfW * 0.7f, cy - halfH);
+                p.lineTo(cx - halfW, cy - halfH * 0.4f);
+            }
+            p.close();
+            canvas.drawPath(p, boatPaint);
+        }
+    }
+}
