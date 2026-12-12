@@ -62,14 +62,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float yWorld;
         float laneOffset;
         boolean isTree;
-        float speedMps;
+        float speedKmh;
         boolean announced;
 
-        Obstacle(float yWorld, float laneOffset, boolean isTree, float speedMps) {
+        Obstacle(float yWorld, float laneOffset, boolean isTree, float speedKmh) {
             this.yWorld = yWorld;
             this.laneOffset = laneOffset;
             this.isTree = isTree;
-            this.speedMps = speedMps;
+            this.speedKmh = speedKmh;
             this.announced = false;
         }
     }
@@ -106,9 +106,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     };
 
     // --- Waktu Mulai Senin Tahun 2028 ---
-    private int dayIndex = 0; // 0 = Senin
+    private int dayIndex = 0;
     private int yearValue = 2028;
-    private float dayClockSeconds = 0f; // setiap 45 detik = ganti hari
+    private float dayClockSeconds = 0f;
 
     // --- Ekonomi & Kondisi ---
     private long money = 2_000_000L;
@@ -121,10 +121,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private boolean soundEnabled = true;
     private int riverSegmentKmStep = 1;
 
-    // --- Modifikasi (Mesin sampai Level 10 -> max ~300 km/jam) ---
+    // --- Modifikasi (Mesin sampai Level 10 -> max 300 km/jam) ---
     private int propellerLevel = 1;
     private int bowLevel = 1;
-    private int engineLevel = 1; // 1..10
+    private int engineLevel = 1;
     private int hullArmorLevel = 1;
     private int bodyColor = Color.parseColor("#FF7043");
     private final int[] availableColors = {
@@ -142,11 +142,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private DestinationType activeDestination = DestinationType.NONE;
     private float distanceMeters = 0f;
     private float boatLane = 0f;
-    private float speedKmh = 0f; // dihitung langsung dalam km/jam (awal max 80, lv 10 max 300)
+    private float speedKmh = 0f;
+    private float targetSpeedKmh = 0f; // naik +10 km/jam tiap ketuk GAS
     private boolean headingReversed = false;
     private int lastRiverIndex = -1;
 
-    private boolean gasHeld = false;
     private boolean brakeHeld = false;
     private boolean leftHeld = false;
     private boolean rightHeld = false;
@@ -172,6 +172,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private MediaPlayer sfxPlayer;
     private float currentEnginePitch = 1.0f;
     private float currentEngineAudioSpeed = 1.0f;
+    private float engineStartupTimer = 0f; // efek awal nyala: seret/lambat -> normal
     private float audioUpdateCooldown = 0f;
 
     // --- UI Programmatic ---
@@ -209,11 +210,17 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private void initAudioPlayers() {
         riverPlayer = createRawPlayer("sungai", true);
+        if (riverPlayer != null) {
+            riverPlayer.setVolume(0.75f, 0.75f);
+            if (soundEnabled) {
+                try { riverPlayer.start(); } catch (Exception ignored) {}
+            }
+        }
+
         enginePlayer = createRawPlayer("mesin", true);
-        if (soundEnabled && riverPlayer != null) {
-            try {
-                riverPlayer.start();
-            } catch (Exception ignored) {}
+        if (enginePlayer != null) {
+            // Volume suara perahu otomatis 30%
+            enginePlayer.setVolume(0.30f, 0.30f);
         }
     }
 
@@ -231,7 +238,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         return null;
     }
 
-    private void playOneShotSound(String rawName) {
+    private void playOneShotSound(String rawName, float vol) {
         if (!soundEnabled) return;
         try {
             int resId = getResources().getIdentifier(rawName, "raw", getPackageName());
@@ -242,6 +249,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 }
                 sfxPlayer = MediaPlayer.create(this, resId);
                 if (sfxPlayer != null) {
+                    sfxPlayer.setVolume(vol, vol);
                     sfxPlayer.setLooping(false);
                     sfxPlayer.start();
                 }
@@ -263,7 +271,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 tts.setLanguage(Locale.getDefault());
             }
             ttsReady = true;
-            speak("Kontrol perahu siap. Buka dashboard untuk menyalakan mesin.");
+            speak("Kontrol perahu aktif. Buka dashboard untuk menyalakan perahu.");
         }
     }
 
@@ -293,7 +301,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
     }
 
-    // --- HUD Kontrol Perahu (Bersih, Hanya Tombol Kontrol & Dashboard + Pilih Tujuan) ---
+    // --- Susunan Tombol Rapi Sesuai Request ---
+    // Paling atas: GAS (+10 km/jam per ketuk)
+    // Di bawahnya: KIRI, KANAN, PUTAR BALIK, lalu setelah PUTAR BALIK: DASHBOARD & PILIH TUJUAN + REM
     private void buildBoatControlHud() {
         controlHudLayout = new LinearLayout(this);
         controlHudLayout.setOrientation(LinearLayout.VERTICAL);
@@ -307,59 +317,58 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         hudInfoText.setPadding(16, 12, 16, 12);
         controlHudLayout.addView(hudInfoText);
 
-        // Baris atas hanya: DASHBOARD & PILIH TUJUAN
-        LinearLayout topNavRow = new LinearLayout(this);
-        topNavRow.setOrientation(LinearLayout.HORIZONTAL);
-        topNavRow.setPadding(0, 12, 0, 0);
-
-        Button btnDashboard = makeButton("DASHBOARD", "#1565C0", v -> showDashboardDialog());
-        Button btnDestination = makeButton("PILIH TUJUAN", "#00838F", v -> showDestinationDialog());
-
-        topNavRow.addView(btnDashboard, new LinearLayout.LayoutParams(0, 105, 1f));
-        topNavRow.addView(spacer(12));
-        topNavRow.addView(btnDestination, new LinearLayout.LayoutParams(0, 105, 1f));
-        controlHudLayout.addView(topNavRow);
-
         View flexSpacer = new View(this);
         controlHudLayout.addView(flexSpacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
-        // Baris tengah: KIRI, PUTAR BALIK, KANAN
+        // 1. Tombol GAS di atas (ketuk sekali/dua kali -> +10 km/jam)
+        Button btnGasTap = makeButton("GAS (+10 KM/JAM - KETUK)", "#2E7D32", v -> tapGas());
+        LinearLayout.LayoutParams gasParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 115
+        );
+        gasParams.bottomMargin = 12;
+        controlHudLayout.addView(btnGasTap, gasParams);
+
+        // 2. Baris KIRI, KANAN, PUTAR BALIK
         LinearLayout steerRow = new LinearLayout(this);
         steerRow.setOrientation(LinearLayout.HORIZONTAL);
-        steerRow.setPadding(0, 0, 0, 12);
+        LinearLayout.LayoutParams steerRowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        steerRowParams.bottomMargin = 12;
 
         Button btnLeft = makeHoldButton("KIRI", "#0277BD",
                 () -> leftHeld = true,
                 () -> leftHeld = false);
-        Button btnUTurn = makeButton("PUTAR BALIK", "#6A1B9A", v -> doUTurn());
         Button btnRight = makeHoldButton("KANAN", "#0277BD",
                 () -> rightHeld = true,
                 () -> rightHeld = false);
+        Button btnUTurn = makeButton("PUTAR BALIK", "#6A1B9A", v -> doUTurn());
 
-        steerRow.addView(btnLeft, new LinearLayout.LayoutParams(0, 120, 1f));
-        steerRow.addView(spacer(12));
-        steerRow.addView(btnUTurn, new LinearLayout.LayoutParams(0, 120, 1f));
-        steerRow.addView(spacer(12));
-        steerRow.addView(btnRight, new LinearLayout.LayoutParams(0, 120, 1f));
-        controlHudLayout.addView(steerRow);
+        steerRow.addView(btnLeft, new LinearLayout.LayoutParams(0, 110, 1f));
+        steerRow.addView(spacer(10));
+        steerRow.addView(btnRight, new LinearLayout.LayoutParams(0, 110, 1f));
+        steerRow.addView(spacer(10));
+        steerRow.addView(btnUTurn, new LinearLayout.LayoutParams(0, 110, 1f));
+        controlHudLayout.addView(steerRow, steerRowParams);
 
-        // Baris bawah: REM (Tahan) & GAS (Tahan)
-        LinearLayout throttleRow = new LinearLayout(this);
-        throttleRow.setOrientation(LinearLayout.HORIZONTAL);
+        // 3. Setelah PUTAR BALIK: DASHBOARD & PILIH TUJUAN + REM
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button btnBrake = makeHoldButton("REM (TAHAN)", "#D84315",
+        Button btnDashboard = makeButton("DASHBOARD", "#1565C0", v -> showDashboardDialog());
+        Button btnDestination = makeButton("PILIH TUJUAN", "#00838F", v -> showDestinationDialog());
+        Button btnBrake = makeHoldButton("REM", "#D84315",
                 () -> brakeHeld = true,
                 () -> brakeHeld = false);
-        Button btnGas = makeHoldButton("GAS (TAHAN)", "#2E7D32",
-                () -> gasHeld = true,
-                () -> gasHeld = false);
 
-        throttleRow.addView(btnBrake, new LinearLayout.LayoutParams(0, 130, 1f));
-        throttleRow.addView(spacer(14));
-        throttleRow.addView(btnGas, new LinearLayout.LayoutParams(0, 130, 1.4f));
-        controlHudLayout.addView(throttleRow);
+        bottomRow.addView(btnDashboard, new LinearLayout.LayoutParams(0, 115, 1f));
+        bottomRow.addView(spacer(10));
+        bottomRow.addView(btnDestination, new LinearLayout.LayoutParams(0, 115, 1f));
+        bottomRow.addView(spacer(10));
+        bottomRow.addView(btnBrake, new LinearLayout.LayoutParams(0, 115, 1f));
+        controlHudLayout.addView(bottomRow);
 
         rootLayout.addView(controlHudLayout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -393,23 +402,45 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
+        Button rGasTap = makeButton("GAS (+10 KM/JAM - KETUK)", "#E65100", v -> tapGas());
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 110
+        );
+        gp.bottomMargin = 10;
+        raceHudLayout.addView(rGasTap, gp);
+
         LinearLayout raceSteer = new LinearLayout(this);
         raceSteer.setOrientation(LinearLayout.HORIZONTAL);
         Button rLeft = makeHoldButton("KIRI", "#0277BD", () -> leftHeld = true, () -> leftHeld = false);
         Button rRight = makeHoldButton("KANAN", "#0277BD", () -> rightHeld = true, () -> rightHeld = false);
-        Button rGas = makeHoldButton("GAS", "#E65100", () -> gasHeld = true, () -> gasHeld = false);
+        Button rBrake = makeHoldButton("REM", "#D84315", () -> brakeHeld = true, () -> brakeHeld = false);
 
-        raceSteer.addView(rLeft, new LinearLayout.LayoutParams(0, 125, 1f));
+        raceSteer.addView(rLeft, new LinearLayout.LayoutParams(0, 115, 1f));
         raceSteer.addView(spacer(10));
-        raceSteer.addView(rRight, new LinearLayout.LayoutParams(0, 125, 1f));
+        raceSteer.addView(rRight, new LinearLayout.LayoutParams(0, 115, 1f));
         raceSteer.addView(spacer(10));
-        raceSteer.addView(rGas, new LinearLayout.LayoutParams(0, 125, 1.3f));
+        raceSteer.addView(rBrake, new LinearLayout.LayoutParams(0, 115, 1f));
         raceHudLayout.addView(raceSteer);
 
         rootLayout.addView(raceHudLayout, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+    }
+
+    private void tapGas() {
+        if (!engineOn) {
+            Toast.makeText(this, "Nyalakan perahu dulu di Dashboard!", Toast.LENGTH_SHORT).show();
+            speak("Mesin perahu belum menyala. Buka dashboard untuk menyalakan perahu.");
+            return;
+        }
+        if (fuel <= 0f) {
+            Toast.makeText(this, "Bensin habis!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        float maxKmh = getMaxSpeedKmh();
+        targetSpeedKmh = Math.min(maxKmh, targetSpeedKmh + 10f);
+        Toast.makeText(this, String.format(Locale.US, "Target Gas: %.0f km/j", targetSpeedKmh), Toast.LENGTH_SHORT).show();
     }
 
     private View spacer(int widthDp) {
@@ -433,7 +464,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         Button b = new Button(this);
         b.setText(text);
         b.setTextColor(Color.WHITE);
-        b.setTextSize(13f);
+        b.setTextSize(12f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackgroundColor(Color.parseColor(hexColor));
         b.setOnTouchListener((v, event) -> {
@@ -472,35 +503,39 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 return;
             }
             engineOn = true;
-            currentEnginePitch = 1.0f;
-            currentEngineAudioSpeed = 1.0f;
-            playOneShotSound("mesin");
+            targetSpeedKmh = 0f;
+            // Mulai dari suara rendah/seret/lambat lalu naik ke normal
+            engineStartupTimer = 1.4f;
+            currentEnginePitch = 0.65f;
+            currentEngineAudioSpeed = 0.75f;
+
+            playOneShotSound("mesin", 0.30f);
             if (soundEnabled && enginePlayer != null) {
                 try {
+                    enginePlayer.setVolume(0.30f, 0.30f);
                     enginePlayer.setLooping(true);
-                    applyEnginePlaybackParams(1.0f, 1.0f);
+                    applyEnginePlaybackParams(currentEnginePitch, currentEngineAudioSpeed);
                     enginePlayer.start();
                 } catch (Exception ignored) {}
             }
-            speak("Mesin perahu dinyalakan.");
+            speak("Perahu dinyalakan.");
         } else {
             engineOn = false;
+            targetSpeedKmh = 0f;
             if (enginePlayer != null && enginePlayer.isPlaying()) {
-                try {
-                    enginePlayer.pause();
-                } catch (Exception ignored) {}
+                try { enginePlayer.pause(); } catch (Exception ignored) {}
             }
-            speak("Mesin perahu dimatikan.");
+            speak("Perahu dimatikan.");
         }
     }
 
-    // Atur pitch & speed suara mesin agar halus tanpa berjeda-jeda dan ada batas aman
     private void updateEngineSoundPitchAndSpeed(float dt) {
         if (!soundEnabled || enginePlayer == null) return;
         if (!engineOn) return;
 
         try {
             if (!enginePlayer.isPlaying()) {
+                enginePlayer.setVolume(0.30f, 0.30f);
                 enginePlayer.start();
             }
         } catch (Exception ignored) {}
@@ -508,22 +543,33 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float maxKmh = getMaxSpeedKmh();
         float speedRatio = Math.max(0f, Math.min(1f, speedKmh / Math.max(1f, maxKmh)));
 
-        // Target pitch naik saat digas, turun saat direm/pelan (dibatasi agar tidak melengking/patah)
-        float targetPitch = 0.90f + speedRatio * 0.55f + (gasHeld ? 0.12f : 0f);
-        targetPitch = Math.max(0.85f, Math.min(1.55f, targetPitch));
+        float targetPitch;
+        float targetAudioSpeed;
 
-        // Kecepatan putar audio dijaga stabil (0.95..1.25) supaya tidak berjeda-jeda
-        float targetAudioSpeed = 0.95f + speedRatio * 0.25f;
-        targetAudioSpeed = Math.max(0.92f, Math.min(1.25f, targetAudioSpeed));
+        if (engineStartupTimer > 0f) {
+            engineStartupTimer -= dt;
+            // Fase awal nyala: rendah & lambat naik bertahap ke normal (1.0f)
+            float progress = 1f - Math.max(0f, engineStartupTimer / 1.4f);
+            targetPitch = 0.65f + progress * 0.35f;
+            targetAudioSpeed = 0.75f + progress * 0.25f;
+        } else {
+            // Saat jalan: pitch naik sesuai kecepatan, dibatasi biar tidak melengking/patah
+            targetPitch = 0.92f + speedRatio * 0.48f;
+            targetPitch = Math.max(0.88f, Math.min(1.45f, targetPitch));
 
-        // Transisi halus: lebih cepat saat gas, turun perlahan saat rem
-        float rate = brakeHeld ? 1.8f : (gasHeld ? 3.5f : 2.2f);
-        currentEnginePitch += (targetPitch - currentEnginePitch) * Math.min(1f, rate * dt);
-        currentEngineAudioSpeed += (targetAudioSpeed - currentEngineAudioSpeed) * Math.min(1f, rate * dt);
+            // Kecepatan audio dijaga stabil (0.95..1.20) supaya tidak berjeda-jeda
+            targetAudioSpeed = 0.95f + speedRatio * 0.25f;
+            targetAudioSpeed = Math.max(0.92f, Math.min(1.20f, targetAudioSpeed));
+        }
+
+        // Turun perlahan saat direm
+        float smoothRate = brakeHeld ? 1.4f : 2.8f;
+        currentEnginePitch += (targetPitch - currentEnginePitch) * Math.min(1f, smoothRate * dt);
+        currentEngineAudioSpeed += (targetAudioSpeed - currentEngineAudioSpeed) * Math.min(1f, smoothRate * dt);
 
         audioUpdateCooldown -= dt;
         if (audioUpdateCooldown <= 0f) {
-            audioUpdateCooldown = 0.08f; // update tiap 80ms agar audio halus dan tidak tersendat
+            audioUpdateCooldown = 0.08f;
             applyEnginePlaybackParams(currentEnginePitch, currentEngineAudioSpeed);
         }
     }
@@ -541,22 +587,21 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     private float getMaxSpeedKmh() {
-        // Level 1 -> ~80 km/jam; Level 10 -> 300 km/jam
-        float levelProgress = (engineLevel - 1) / 9f; // 0.0 .. 1.0
-        float baseMax = 80f + levelProgress * 220f; // 80 .. 300 km/jam
+        float levelProgress = (engineLevel - 1) / 9f;
+        float baseMax = 80f + levelProgress * 220f;
         float propBonus = (propellerLevel - 1) * 4f;
         return Math.min(300f, baseMax + propBonus);
     }
 
     private float getAccelerationKmhPerSec() {
-        // Kenaikan mesin bertahap/agak lama di awal, makin bertenaga di level tinggi
         float levelProgress = (engineLevel - 1) / 9f;
-        return 12f + levelProgress * 36f; // km/jam per detik
+        return 11f + levelProgress * 34f;
     }
 
     private void doUTurn() {
         headingReversed = !headingReversed;
         speedKmh *= 0.3f;
+        targetSpeedKmh = Math.min(targetSpeedKmh, speedKmh);
         String msg = headingReversed ? "Perahu putar balik menuju hulu." : "Perahu menghadap ke depan.";
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         speak(msg);
@@ -602,7 +647,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             return;
         }
 
-        // Belok kiri/kanan
         float steerSpeed = 1.45f + (bowLevel - 1) * 0.14f;
         if (leftHeld) boatLane -= steerSpeed * dt;
         if (rightHeld) boatLane += steerSpeed * dt;
@@ -612,28 +656,32 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float accelKmh = getAccelerationKmhPerSec();
 
         if (engineOn && fuel > 0f && hunger > 1f) {
-            if (gasHeld) {
-                speedKmh += accelKmh * dt;
-                fuel = Math.max(0f, fuel - 0.35f * dt);
-                hunger = Math.max(0f, hunger - 0.18f * dt);
-            } else {
-                // Lepas gas: turun perlahan
-                speedKmh -= 14f * dt;
-            }
             if (brakeHeld) {
-                // Rem ditekan: menurun perlahan-lahan
-                speedKmh -= 26f * dt;
+                // Rem ditekan: turunkan target & kecepatan perlahan-lahan
+                targetSpeedKmh = Math.max(0f, targetSpeedKmh - 28f * dt);
+                speedKmh -= 22f * dt;
+            } else {
+                if (speedKmh < targetSpeedKmh) {
+                    speedKmh = Math.min(targetSpeedKmh, speedKmh + accelKmh * dt);
+                } else if (speedKmh > targetSpeedKmh) {
+                    speedKmh = Math.max(targetSpeedKmh, speedKmh - 8f * dt);
+                }
+            }
+
+            if (speedKmh > 1f) {
+                fuel = Math.max(0f, fuel - 0.32f * dt);
+                hunger = Math.max(0f, hunger - 0.16f * dt);
             }
         } else {
             if (fuel <= 0f && engineOn) {
                 engineOn = false;
+                targetSpeedKmh = 0f;
                 if (enginePlayer != null && enginePlayer.isPlaying()) {
                     try { enginePlayer.pause(); } catch (Exception ignored) {}
                 }
                 speak("Bensin habis, mesin mati.");
             }
-            // Mesin mati / habis bensin: melambat perlahan
-            speedKmh -= 15f * dt;
+            speedKmh -= 14f * dt;
         }
 
         speedKmh = Math.max(0f, Math.min(maxKmh, speedKmh));
@@ -643,7 +691,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         distanceMeters += speedMps * dir * dt;
         if (distanceMeters < 0f) distanceMeters = 0f;
 
-        // Nama sungai berubah tiap 1 km atau 5 km
         float stepMeters = riverSegmentKmStep * 1000f;
         int riverIdx = (int) (distanceMeters / stepMeters) % RIVER_NAMES.length;
         if (riverIdx != lastRiverIndex) {
@@ -651,12 +698,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             speak("Memasuki " + RIVER_NAMES[riverIdx]);
         }
 
-        // Auto-arah tujuan
         if (activeDestination != DestinationType.NONE) {
             float remaining = activeDestination.targetDistanceMeters - distanceMeters;
             if (Math.abs(remaining) <= 22f) {
                 speedKmh = 0f;
-                gasHeld = false;
+                targetSpeedKmh = 0f;
                 brakeHeld = false;
                 DestinationType reached = activeDestination;
                 activeDestination = DestinationType.NONE;
@@ -665,12 +711,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
         }
 
-        // Rintangan perahu di depan & pohon tumbang
         Iterator<Obstacle> it = obstacles.iterator();
         while (it.hasNext()) {
             Obstacle obs = it.next();
             if (!obs.isTree) {
-                obs.yWorld += (obs.speedMps / 3.6f) * dt;
+                obs.yWorld += (obs.speedKmh / 3.6f) * dt;
             }
 
             float dy = obs.yWorld - distanceMeters;
@@ -690,8 +735,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 float armorReduction = 1f - Math.min(0.65f, (hullArmorLevel - 1) * 0.08f);
                 float damage = (obs.isTree ? 15f : 10f) * armorReduction;
                 hullCondition = Math.max(0f, hullCondition - damage);
-                speedKmh *= 0.55f;
-                playOneShotSound("tabrak");
+                speedKmh *= 0.5f;
+                targetSpeedKmh = Math.min(targetSpeedKmh, speedKmh);
+                playOneShotSound("tabrak", 0.60f);
                 speak(obs.isTree ? "Menabrak pohon tumbang!" : "Menabrak perahu lain!");
                 obs.yWorld = distanceMeters + 150f;
                 obs.laneOffset = (random.nextFloat() * 1.2f) - 0.6f;
@@ -715,7 +761,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         hudInfoText.setText(String.format(Locale.US,
                 "%s | %s %d | %.0f m\n" +
-                "Kecepatan: %.0f / %.0f km/j (Mesin Lv.%d)\n" +
+                "Kecepatan: %.0f / Target %.0f km/j (Max %.0f)\n" +
                 "Uang: Rp %,d | Bensin: %.0f%% | Kondisi: %.0f%%\n" +
                 "%s",
                 getCurrentRiverName(),
@@ -723,8 +769,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 yearValue,
                 distanceMeters,
                 speedKmh,
+                targetSpeedKmh,
                 getMaxSpeedKmh(),
-                engineLevel,
                 money,
                 fuel,
                 hullCondition,
@@ -745,7 +791,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         info.setPadding(0, 0, 0, 14);
         box.addView(info);
 
-        box.addView(makeButton(engineOn ? "Matikan Mesin Perahu" : "Nyalakan Mesin Perahu", "#2E7D32", v -> {
+        box.addView(makeButton(engineOn ? "Matikan Perahu" : "Nyalakan Perahu", "#2E7D32", v -> {
             toggleEngine();
             info.setText(buildDashboardText());
         }));
@@ -762,8 +808,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 if (riverPlayer != null && riverPlayer.isPlaying()) riverPlayer.pause();
                 if (enginePlayer != null && enginePlayer.isPlaying()) enginePlayer.pause();
             } else {
-                if (riverPlayer != null) riverPlayer.start();
-                if (engineOn && enginePlayer != null) enginePlayer.start();
+                if (riverPlayer != null) {
+                    riverPlayer.setVolume(0.75f, 0.75f);
+                    riverPlayer.start();
+                }
+                if (engineOn && enginePlayer != null) {
+                    enginePlayer.setVolume(0.30f, 0.30f);
+                    enginePlayer.start();
+                }
             }
             info.setText(buildDashboardText());
         }));
@@ -790,8 +842,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 "Bensin Perahu: %.0f%%\n" +
                 "Kondisi Perahu: %.0f%%\n" +
                 "Kelaparan (Kenyang): %.0f%% | Energi: %.0f%%\n" +
-                "Mesin: %s (Level %d/10, Max %.0f km/j)\n" +
-                "TTS: %s | Suara: %s | Nama Sungai: tiap %d km",
+                "Perahu: %s (Mesin Lv.%d/10, Max %.0f km/j)\n" +
+                "Volume Perahu: 30%% | TTS: %s | Suara: %s",
                 getCurrentDayName(),
                 yearValue,
                 money,
@@ -803,11 +855,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 engineLevel,
                 getMaxSpeedKmh(),
                 ttsEnabled ? "AKTIF" : "NONAKTIF",
-                soundEnabled ? "AKTIF" : "NONAKTIF",
-                riverSegmentKmStep);
+                soundEnabled ? "AKTIF" : "NONAKTIF");
     }
 
-    // --- Pilih Tujuan (Peta Otomatis) ---
     private void showDestinationDialog() {
         DestinationType[] options = {
                 DestinationType.RUMAH_POHON,
@@ -821,7 +871,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         String[] labels = new String[options.length];
         for (int i = 0; i < options.length; i++) {
             float diff = Math.abs(options[i].targetDistanceMeters - distanceMeters);
-            String extra = (options[i] == DestinationType.TURNAMEN_PERAHU) ? " [Buka Sabtu-Minggu]" : "";
+            String extra = (options[i] == DestinationType.TURNAMEN_PERAHU) ? " [Sabtu-Minggu]" : "";
             labels[i] = String.format(Locale.US, "%s (%.0f m)%s", options[i].title, diff, extra);
         }
 
@@ -946,7 +996,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         box.addView(makeButton("Upgrade Mesin Perahu (Max Lv.10) - Rp 350.000", "#2E7D32", v -> {
             if (engineLevel >= 10) {
-                Toast.makeText(this, "Mesin sudah Level 10 (Maksimal)!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Mesin sudah Level 10!", Toast.LENGTH_SHORT).show();
                 return;
             }
             if (buyItem(350_000L)) {
@@ -1074,7 +1124,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         raceActive = true;
         racePlayerMeters = 0f;
         boatLane = 0f;
-        speedKmh = 30f;
+        speedKmh = 20f;
+        targetSpeedKmh = 60f;
         if (!engineOn && fuel > 0f) {
             toggleEngine();
         }
@@ -1096,12 +1147,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float maxKmh = getMaxSpeedKmh();
         float accelKmh = getAccelerationKmhPerSec() * 1.25f;
 
-        if (gasHeld && fuel > 0f) {
-            speedKmh += accelKmh * dt;
-            fuel = Math.max(0f, fuel - 0.4f * dt);
+        if (brakeHeld) {
+            targetSpeedKmh = Math.max(0f, targetSpeedKmh - 28f * dt);
+            speedKmh -= 22f * dt;
+        } else if (engineOn && fuel > 0f) {
+            if (speedKmh < targetSpeedKmh) {
+                speedKmh = Math.min(targetSpeedKmh, speedKmh + accelKmh * dt);
+            } else if (speedKmh > targetSpeedKmh) {
+                speedKmh = Math.max(targetSpeedKmh, speedKmh - 8f * dt);
+            }
+            if (speedKmh > 1f) {
+                fuel = Math.max(0f, fuel - 0.35f * dt);
+            }
         } else {
-            speedKmh -= 15f * dt;
+            speedKmh -= 14f * dt;
         }
+
         speedKmh = Math.max(0f, Math.min(maxKmh, speedKmh));
         racePlayerMeters += (speedKmh / 3.6f) * dt;
 
@@ -1131,12 +1192,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void finishRace(boolean playerWon) {
         raceActive = false;
         speedKmh = 0f;
-        gasHeld = false;
+        targetSpeedKmh = 0f;
+        brakeHeld = false;
 
         if (playerWon) {
             long prize = isTournamentMatch ? 1_500_000L : 750_000L;
             money += prize;
-            playOneShotSound("beli");
+            playOneShotSound("beli", 0.70f);
             speak("Selamat, Anda menang! Hadiah masuk ke saldo.");
             new AlertDialog.Builder(this)
                     .setTitle("Menang!")
@@ -1162,7 +1224,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             return false;
         }
         money -= price;
-        playOneShotSound("beli");
+        playOneShotSound("beli", 0.70f);
         Toast.makeText(this, String.format(Locale.US, "Berhasil (-Rp %,d)", price), Toast.LENGTH_SHORT).show();
         return true;
     }
