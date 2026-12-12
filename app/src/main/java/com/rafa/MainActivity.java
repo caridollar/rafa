@@ -2,7 +2,9 @@ package com.rafa;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -33,6 +35,12 @@ import java.util.Locale;
 import java.util.Random;
 
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
+
+    private static final String PREFS_NAME = "balap_perahu_save_2028";
+    private static final float MAX_FUEL_LITERS = 20f;
+    private static final float MAX_RESERVE_FUEL_LITERS = 10f;
+    private static final long FUEL_PRICE_PER_LITER = 10_000L;
+    private static final long RESERVE_FUEL_PRICE_PER_LITER = 20_000L;
 
     private enum ScreenMode {
         BOAT_CONTROL,
@@ -105,15 +113,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"
     };
 
-    // --- Waktu Mulai Senin Tahun 2028 ---
-    // 1 jam game = 10 menit nyata -> 1 detik nyata = 6 detik game (3600 detik game / 600 detik nyata)
+    // --- Waktu Mulai Senin Tahun 2028 (1 jam game = 10 menit nyata -> 1 detik nyata = 6 detik game) ---
     private int dayIndex = 0;
     private int yearValue = 2028;
-    private float inGameSecondsToday = 8f * 3600f; // mulai jam 08:00 pagi
+    private float inGameSecondsToday = 8f * 3600f;
 
     // --- Ekonomi & Kondisi ---
     private long money = 2_000_000L;
-    private float fuel = 100f;
+    private float fuelLiters = MAX_FUEL_LITERS;
+    private float reserveFuelLiters = 2f;
     private float hullCondition = 100f;
     private float hunger = 100f;
     private float energy = 100f;
@@ -153,6 +161,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     // --- Balapan / Turnamen ---
     private boolean raceActive = false;
+    private boolean countdownLock = false;
     private boolean isTournamentMatch = false;
     private float racePlayerMeters = 0f;
     private final float raceLengthMeters = 2000f;
@@ -188,6 +197,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        loadProgress();
         tts = new TextToSpeech(this, this);
         initAudioPlayers();
         spawnInitialObstacles();
@@ -205,8 +215,97 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         buildRaceHud();
 
         setContentView(rootLayout);
-        switchMode(ScreenMode.BOAT_CONTROL);
+        switchMode(ScreenMode.BOAT_CONTROL, false);
         startGameLoop();
+    }
+
+    // --- Penyimpanan Progres Otomatis ---
+    private void saveProgress() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        prefs.edit()
+                .putLong("money", money)
+                .putFloat("fuelLiters", fuelLiters)
+                .putFloat("reserveFuelLiters", reserveFuelLiters)
+                .putFloat("hullCondition", hullCondition)
+                .putFloat("hunger", hunger)
+                .putFloat("energy", energy)
+                .putInt("engineLevel", engineLevel)
+                .putInt("propellerLevel", propellerLevel)
+                .putInt("bowLevel", bowLevel)
+                .putInt("hullArmorLevel", hullArmorLevel)
+                .putInt("colorIndex", colorIndex)
+                .putInt("bodyColor", bodyColor)
+                .putFloat("distanceMeters", distanceMeters)
+                .putInt("dayIndex", dayIndex)
+                .putInt("yearValue", yearValue)
+                .putFloat("inGameSecondsToday", inGameSecondsToday)
+                .putBoolean("ttsEnabled", ttsEnabled)
+                .putBoolean("soundEnabled", soundEnabled)
+                .putInt("riverSegmentKmStep", riverSegmentKmStep)
+                .apply();
+    }
+
+    private void loadProgress() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.contains("money")) {
+            money = 2_000_000L;
+            fuelLiters = MAX_FUEL_LITERS;
+            reserveFuelLiters = 2f;
+            return;
+        }
+        money = prefs.getLong("money", 2_000_000L);
+        if (prefs.contains("fuelLiters")) {
+            fuelLiters = Math.max(0f, Math.min(MAX_FUEL_LITERS, prefs.getFloat("fuelLiters", MAX_FUEL_LITERS)));
+        } else {
+            float legacyPct = Math.max(0f, Math.min(100f, prefs.getFloat("fuel", 100f)));
+            fuelLiters = (legacyPct / 100f) * MAX_FUEL_LITERS;
+        }
+        reserveFuelLiters = Math.max(0f, Math.min(MAX_RESERVE_FUEL_LITERS, prefs.getFloat("reserveFuelLiters", 2f)));
+        hullCondition = prefs.getFloat("hullCondition", 100f);
+        hunger = prefs.getFloat("hunger", 100f);
+        energy = prefs.getFloat("energy", 100f);
+        engineLevel = Math.max(1, Math.min(10, prefs.getInt("engineLevel", 1)));
+        propellerLevel = Math.max(1, Math.min(10, prefs.getInt("propellerLevel", 1)));
+        bowLevel = Math.max(1, Math.min(10, prefs.getInt("bowLevel", 1)));
+        hullArmorLevel = Math.max(1, Math.min(10, prefs.getInt("hullArmorLevel", 1)));
+        colorIndex = prefs.getInt("colorIndex", 0);
+        bodyColor = prefs.getInt("bodyColor", Color.parseColor("#FF7043"));
+        distanceMeters = Math.max(0f, prefs.getFloat("distanceMeters", 0f));
+        dayIndex = Math.max(0, prefs.getInt("dayIndex", 0));
+        yearValue = Math.max(2028, prefs.getInt("yearValue", 2028));
+        inGameSecondsToday = prefs.getFloat("inGameSecondsToday", 8f * 3600f);
+        ttsEnabled = prefs.getBoolean("ttsEnabled", true);
+        soundEnabled = prefs.getBoolean("soundEnabled", true);
+        riverSegmentKmStep = prefs.getInt("riverSegmentKmStep", 1);
+    }
+
+    private String formatLiters(float liters) {
+        if (Math.abs(liters - Math.round(liters)) < 0.05f) {
+            return String.format(Locale.US, "%d L", Math.round(liters));
+        }
+        return String.format(Locale.US, "%.1f L", liters);
+    }
+
+    private void useReserveFuel() {
+        if (reserveFuelLiters <= 0.01f) {
+            Toast.makeText(this, "Bensin cadangan kosong! Beli dulu di Tempat Isi Bensin Perahu.", Toast.LENGTH_SHORT).show();
+            speak("Bensin cadangan kosong. Silakan beli di tempat isi bensin perahu.");
+            return;
+        }
+        float spaceInTank = MAX_FUEL_LITERS - fuelLiters;
+        if (spaceInTank <= 0.01f) {
+            Toast.makeText(this, "Tangki bensin utama sudah penuh!", Toast.LENGTH_SHORT).show();
+            speak("Tangki bensin utama sudah penuh.");
+            return;
+        }
+        float transferred = Math.min(reserveFuelLiters, spaceInTank);
+        fuelLiters += transferred;
+        reserveFuelLiters = Math.max(0f, reserveFuelLiters - transferred);
+        saveProgress();
+        playOneShotSound("beli", 0.60f);
+        String msg = "Bensin cadangan dituang " + formatLiters(transferred) + ".";
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        speak(msg);
     }
 
     private void initAudioPlayers() {
@@ -220,7 +319,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         enginePlayer = createRawPlayer("mesin", true);
         if (enginePlayer != null) {
-            // Volume suara perahu 30%
             enginePlayer.setVolume(0.30f, 0.30f);
         }
     }
@@ -257,7 +355,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 startEngineLoopSound();
             }
         } else {
-            // Jika nyala.mp3 belum ada di res/raw, tetap jalankan mesin.mp3
             startEngineLoopSound();
         }
     }
@@ -330,7 +427,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 tts.setLanguage(Locale.getDefault());
             }
             ttsReady = true;
-            speak("Kontrol perahu siap. Buka dashboard untuk menyalakan mesin perahu.");
+            speak("Kontrol perahu siap. Progres tersimpan otomatis.");
         }
     }
 
@@ -356,12 +453,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         return RIVER_NAMES[idx];
     }
 
-    // Perahu lain agak jarang, pohon tumbang sangat jarang
     private void spawnInitialObstacles() {
         obstacles.clear();
         for (int i = 1; i <= 7; i++) {
             float yPos = distanceMeters + i * 240f;
-            boolean tree = (i % 6 == 0) && (random.nextInt(100) < 25);
+            boolean tree = (i % 6 == 0) && (random.nextInt(100) < 20);
             float lane = (random.nextFloat() * 1.2f) - 0.6f;
             float rivalSpeedKmh = tree ? 0f : (35f + random.nextFloat() * 30f);
             obstacles.add(new Obstacle(yPos, lane, tree, rivalSpeedKmh));
@@ -370,17 +466,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private Obstacle createNextObstacle(float baseMeters) {
         float spacing = 230f + random.nextFloat() * 170f;
-        // Sangat jarang pohon tumbang (~12% peluang)
-        boolean tree = random.nextInt(100) < 12;
+        boolean tree = random.nextInt(100) < 10;
         if (tree) {
-            spacing += 260f;
+            spacing += 280f;
         }
         float lane = (random.nextFloat() * 1.2f) - 0.6f;
         float rivalSpeedKmh = tree ? 0f : (35f + random.nextFloat() * 30f);
         return new Obstacle(baseMeters + spacing, lane, tree, rivalSpeedKmh);
     }
 
-    // --- Susunan Tombol: GAS dan REM berdampingan (ketuk), lalu KIRI, KANAN, PUTAR BALIK, DASHBOARD, PILIH TUJUAN ---
     private void buildBoatControlHud() {
         controlHudLayout = new LinearLayout(this);
         controlHudLayout.setOrientation(LinearLayout.VERTICAL);
@@ -399,7 +493,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
-        // 1. Baris GAS dan REM berdampingan (keduanya pakai ketuk)
         LinearLayout gasBrakeRow = new LinearLayout(this);
         gasBrakeRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams gbParams = new LinearLayout.LayoutParams(
@@ -415,7 +508,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         gasBrakeRow.addView(btnBrakeTap, new LinearLayout.LayoutParams(0, 115, 1f));
         controlHudLayout.addView(gasBrakeRow, gbParams);
 
-        // 2. Baris KIRI, KANAN, PUTAR BALIK
         LinearLayout steerRow = new LinearLayout(this);
         steerRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams steerRowParams = new LinearLayout.LayoutParams(
@@ -438,7 +530,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         steerRow.addView(btnUTurn, new LinearLayout.LayoutParams(0, 110, 1f));
         controlHudLayout.addView(steerRow, steerRowParams);
 
-        // 3. Setelah PUTAR BALIK: DASHBOARD & PILIH TUJUAN
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -470,7 +561,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         raceHudText.setPadding(16, 12, 16, 12);
         raceHudLayout.addView(raceHudText);
 
-        Button btnAbortRace = makeButton("Keluar Balapan", "#B71C1C", v -> finishRace(false));
+        Button btnAbortRace = makeButton("KELUAR BALAPAN", "#B71C1C", v -> finishRace(false));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
@@ -511,13 +602,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     private void tapGas() {
+        if (countdownLock) return;
         if (!engineOn) {
             Toast.makeText(this, "Nyalakan mesin perahu dulu di Dashboard!", Toast.LENGTH_SHORT).show();
             speak("Mesin perahu belum menyala. Buka dashboard untuk menyalakan mesin perahu.");
             return;
         }
-        if (fuel <= 0f) {
-            Toast.makeText(this, "Bensin habis!", Toast.LENGTH_SHORT).show();
+        if (fuelLiters <= 0f) {
+            Toast.makeText(this, "Bensin habis! Pakai bensin cadangan di Dashboard.", Toast.LENGTH_SHORT).show();
             return;
         }
         float maxKmh = getMaxSpeedKmh();
@@ -526,6 +618,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     private void tapBrake() {
+        if (countdownLock) return;
         targetSpeedKmh = Math.max(0f, targetSpeedKmh - 10f);
         Toast.makeText(this, String.format(Locale.US, "Target Rem: %.0f km/j", targetSpeedKmh), Toast.LENGTH_SHORT).show();
     }
@@ -569,24 +662,25 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         return b;
     }
 
-    private void switchMode(ScreenMode mode) {
+    private void switchMode(ScreenMode mode, boolean withCountdown) {
         currentMode = mode;
         if (mode == ScreenMode.BOAT_CONTROL) {
             controlHudLayout.setVisibility(View.VISIBLE);
             raceHudLayout.setVisibility(View.GONE);
             raceActive = false;
+            countdownLock = false;
         } else if (mode == ScreenMode.RACE_MODE) {
             controlHudLayout.setVisibility(View.GONE);
             raceHudLayout.setVisibility(View.VISIBLE);
-            startBoatRace();
+            prepareRaceWithCountdown(withCountdown);
         }
     }
 
     private void toggleEngine() {
         if (!engineOn) {
-            if (fuel <= 0f) {
-                Toast.makeText(this, "Bensin habis! Isi bensin dulu.", Toast.LENGTH_SHORT).show();
-                speak("Bensin habis. Silakan isi bensin terlebih dahulu.");
+            if (fuelLiters <= 0f) {
+                Toast.makeText(this, "Bensin habis! Pakai bensin cadangan di Dashboard.", Toast.LENGTH_SHORT).show();
+                speak("Bensin habis. Silakan pakai bensin cadangan di dashboard atau isi bensin.");
                 return;
             }
             engineOn = true;
@@ -595,7 +689,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             currentEnginePitch = 0.65f;
             currentEngineAudioSpeed = 0.75f;
 
-            // Panggil nyala.mp3 dulu, lalu otomatis lanjut ke mesin.mp3
             playNyalaThenMesin();
             speak("Menyalakan mesin perahu.");
         } else {
@@ -613,7 +706,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private void updateEngineSoundPitchAndSpeed(float dt) {
         if (!soundEnabled || enginePlayer == null || !engineOn) return;
-        // Jika nyala.mp3 masih diputar, tunggu sampai selesai lalu lanjut mesin.mp3
         if (nyalaPlayer != null && nyalaPlayer.isPlaying()) return;
 
         try {
@@ -677,6 +769,23 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         return 11f + levelProgress * 34f;
     }
 
+    // --- Harga Upgrade Lebih Realistis ---
+    private long getEngineUpgradeCost() {
+        return 550_000L + (engineLevel - 1) * 150_000L;
+    }
+
+    private long getPropellerUpgradeCost() {
+        return 420_000L + (propellerLevel - 1) * 110_000L;
+    }
+
+    private long getBowUpgradeCost() {
+        return 380_000L + (bowLevel - 1) * 100_000L;
+    }
+
+    private long getHullArmorUpgradeCost() {
+        return 480_000L + (hullArmorLevel - 1) * 120_000L;
+    }
+
     private void doUTurn() {
         headingReversed = !headingReversed;
         speedKmh *= 0.3f;
@@ -706,7 +815,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }, 16);
     }
 
-    // 1 jam game = 10 menit nyata -> 1 detik nyata = 6 detik game
     private void updateClock(float dt) {
         inGameSecondsToday += dt * 6f;
         if (inGameSecondsToday >= 86400f) {
@@ -735,22 +843,21 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float maxKmh = getMaxSpeedKmh();
         float accelKmh = getAccelerationKmhPerSec();
 
-        if (engineOn && fuel > 0f && hunger > 1f) {
+        if (engineOn && fuelLiters > 0f && hunger > 1f) {
             if (speedKmh < targetSpeedKmh) {
                 speedKmh = Math.min(targetSpeedKmh, speedKmh + accelKmh * dt);
             } else if (speedKmh > targetSpeedKmh) {
-                // Menurun perlahan-lahan sesuai target rem
                 speedKmh = Math.max(targetSpeedKmh, speedKmh - 14f * dt);
             }
 
             if (speedKmh > 1f) {
-                fuel = Math.max(0f, fuel - 0.32f * dt);
+                fuelLiters = Math.max(0f, fuelLiters - 0.06f * dt);
                 hunger = Math.max(0f, hunger - 0.16f * dt);
             }
         } else {
-            if (fuel <= 0f && engineOn) {
+            if (fuelLiters <= 0f && engineOn) {
                 turnOffEngineSilent();
-                speak("Bensin habis, mesin mati.");
+                speak("Bensin habis, mesin mati. Gunakan bensin cadangan di dashboard.");
             }
             speedKmh -= 14f * dt;
         }
@@ -775,7 +882,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 DestinationType reached = activeDestination;
                 activeDestination = DestinationType.NONE;
 
-                // Kecuali turnamen & balap, mesin otomatis dimatikan saat tiba di tujuan
                 if (reached != DestinationType.TURNAMEN_PERAHU && reached != DestinationType.TEMPAT_BALAP) {
                     turnOffEngineSilent();
                 } else {
@@ -783,6 +889,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                     targetSpeedKmh = 0f;
                 }
 
+                saveProgress();
                 speak("Anda tiba di " + reached.title);
                 openDestinationArrivalScreen(reached);
             }
@@ -817,7 +924,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 playOneShotSound("tabrak", 0.60f);
                 speak(obs.isTree ? "Menabrak pohon tumbang!" : "Menabrak perahu lain!");
                 obs.yWorld = distanceMeters + 360f + random.nextFloat() * 200f;
-                obs.isTree = random.nextInt(100) < 12;
+                obs.isTree = random.nextInt(100) < 10;
                 obs.laneOffset = (random.nextFloat() * 1.2f) - 0.6f;
                 obs.announced = false;
             }
@@ -842,9 +949,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         hudInfoText.setText(String.format(Locale.US,
                 "%s | %s %s %d | %.0f m\n" +
-                "Kecepatan: %.0f / Target %.0f km/j (Max %.0f)\n" +
-                "Uang: Rp %,d | Bensin: %.0f%% | Kondisi: %.0f%%\n" +
-                "%s",
+                "Kecepatan: %.0f / Target %.0f km/j (Maks %.0f)\n" +
+                "Uang: Rp %,d | Bensin: %s/%s (Cadangan: %s)\n" +
+                "Kondisi: %.0f%% | %s",
                 getCurrentRiverName(),
                 getCurrentDayName(),
                 getFormattedClock(),
@@ -854,7 +961,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 targetSpeedKmh,
                 getMaxSpeedKmh(),
                 money,
-                fuel,
+                formatLiters(fuelLiters),
+                formatLiters(MAX_FUEL_LITERS),
+                formatLiters(reserveFuelLiters),
                 hullCondition,
                 routeInfo
         ));
@@ -877,8 +986,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             info.setText(buildDashboardText());
         }));
 
+        box.addView(makeButton("Pakai Bensin Cadangan (" + formatLiters(reserveFuelLiters) + " Tersedia)", "#E65100", v -> {
+            useReserveFuel();
+            info.setText(buildDashboardText());
+        }));
+
         box.addView(makeButton("Pengaturan TTS (Aktif / Nonaktif)", "#1565C0", v -> {
             ttsEnabled = !ttsEnabled;
+            saveProgress();
             Toast.makeText(this, "TTS: " + (ttsEnabled ? "Aktif" : "Nonaktif"), Toast.LENGTH_SHORT).show();
             info.setText(buildDashboardText());
         }));
@@ -897,13 +1012,21 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                     startEngineLoopSound();
                 }
             }
+            saveProgress();
             info.setText(buildDashboardText());
         }));
 
         box.addView(makeButton("Ganti Pergantian Nama Sungai (1 km / 5 km)", "#6A1B9A", v -> {
             riverSegmentKmStep = (riverSegmentKmStep == 1) ? 5 : 1;
+            saveProgress();
             speak("Nama sungai berganti setiap " + riverSegmentKmStep + " kilometer.");
             info.setText(buildDashboardText());
+        }));
+
+        box.addView(makeButton("Simpan Progres Sekarang", "#00695C", v -> {
+            saveProgress();
+            Toast.makeText(this, "Progres tersimpan!", Toast.LENGTH_SHORT).show();
+            speak("Progres berhasil disimpan.");
         }));
 
         box.addView(makeButton("Keluar dari Game", "#C62828", v -> exitGame()));
@@ -917,18 +1040,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private String buildDashboardText() {
         return String.format(Locale.US,
-                "Waktu Game: %s, %s %d (1 jam = 10 mnt nyata)\n" +
-                "Uang: Rp %,d\n" +
-                "Bensin Perahu: %.0f%%\n" +
+                "Waktu Game: %s, %s %d\n" +
+                "Uang: Rp %,d (Tersimpan Otomatis)\n" +
+                "Bensin Utama: %s / %s\n" +
+                "Bensin Cadangan: %s / %s\n" +
                 "Kondisi Perahu: %.0f%%\n" +
-                "Kelaparan (Kenyang): %.0f%% | Energi: %.0f%%\n" +
-                "Mesin Perahu: %s (Level %d/10, Max %.0f km/j)\n" +
+                "Kenyang: %.0f%% | Energi: %.0f%%\n" +
+                "Mesin Perahu: %s (Level %d/10, Maks %.0f km/j)\n" +
                 "Volume Perahu: 30%% | TTS: %s | Suara: %s",
                 getCurrentDayName(),
                 getFormattedClock(),
                 yearValue,
                 money,
-                fuel,
+                formatLiters(fuelLiters),
+                formatLiters(MAX_FUEL_LITERS),
+                formatLiters(reserveFuelLiters),
+                formatLiters(MAX_RESERVE_FUEL_LITERS),
                 hullCondition,
                 hunger,
                 energy,
@@ -960,7 +1087,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 .setTitle("Peta Otomatis - Pilih Tujuan")
                 .setItems(labels, (dialog, which) -> {
                     activeDestination = options[which];
-                    if (!engineOn && fuel > 0f) {
+                    if (!engineOn && fuelLiters > 0f) {
                         toggleEngine();
                     }
                     if (targetSpeedKmh < 30f) {
@@ -996,10 +1123,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 showWarungDialog();
                 break;
             case TEMPAT_BALAP:
-                showRaceStartDialog(false);
+                showRaceStartDialog();
                 break;
             case TURNAMEN_PERAHU:
-                showTournamentDialog();
+                showTournamentRegistrationDialog();
                 break;
             default:
                 break;
@@ -1018,6 +1145,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         box.addView(makeButton("Tidur (Pulihkan Tenaga 100%)", "#3949AB", v -> {
             energy = 100f;
+            saveProgress();
             speak("Tidur di rumah pohon, tenaga pulih.");
             status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
                     energy, hunger, money));
@@ -1025,14 +1153,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         box.addView(makeButton("Minum Air Segar", "#0288D1", v -> {
             energy = Math.min(100f, energy + 20f);
             hunger = Math.min(100f, hunger + 10f);
+            saveProgress();
             speak("Minum air segar.");
             status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
                     energy, hunger, money));
         }));
-        box.addView(makeButton("Makan (Rp 25.000)", "#2E7D32", v -> {
-            if (buyItem(25_000L)) {
+        box.addView(makeButton("Makan (Rp 65.000)", "#2E7D32", v -> {
+            if (buyItem(65_000L)) {
                 hunger = Math.min(100f, hunger + 45f);
                 energy = Math.min(100f, energy + 20f);
+                saveProgress();
                 speak("Makan di rumah pohon.");
                 status.setText(String.format(Locale.US, "Energi: %.0f%% | Kenyang: %.0f%% | Uang: Rp %,d",
                         energy, hunger, money));
@@ -1043,12 +1173,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 .setTitle("Rumah Pohon")
                 .setView(box)
                 .setCancelable(false)
-                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
     private void showBengkelServisDialog() {
-        long cost = Math.max(15_000L, (long) ((100f - hullCondition) * 3_000L));
+        long cost = Math.max(85_000L, (long) ((100f - hullCondition) * 6_500L));
         new AlertDialog.Builder(this)
                 .setTitle("Bengkel Servis Perahu")
                 .setMessage(String.format(Locale.US, "Kondisi: %.0f%% | Biaya servis: Rp %,d | Uang: Rp %,d",
@@ -1057,11 +1187,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 .setPositiveButton("Servis Perahu", (d, w) -> {
                     if (buyItem(cost)) {
                         hullCondition = 100f;
+                        saveProgress();
                         speak("Perahu sudah diservis.");
                     }
-                    switchMode(ScreenMode.BOAT_CONTROL);
+                    switchMode(ScreenMode.BOAT_CONTROL, false);
                 })
-                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
@@ -1073,48 +1204,62 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         sv.addView(box);
 
         TextView info = new TextView(this);
-        info.setText(String.format(Locale.US,
-                "Uang: Rp %,d | Mesin: Lv.%d/10 (Max %.0f km/j)\nBaling-baling Lv.%d | Moncong Lv.%d | Armor Lv.%d",
-                money, engineLevel, getMaxSpeedKmh(), propellerLevel, bowLevel, hullArmorLevel));
+        info.setText(buildModifInfoText());
+        info.setPadding(0, 0, 0, 12);
         box.addView(info);
 
-        box.addView(makeButton("Upgrade Mesin Perahu (Max Lv.10) - Rp 350.000", "#2E7D32", v -> {
+        long engCost = getEngineUpgradeCost();
+        box.addView(makeButton(String.format(Locale.US, "Upgrade Mesin (Maks Lv.10) - Rp %,d", engCost), "#2E7D32", v -> {
             if (engineLevel >= 10) {
                 Toast.makeText(this, "Mesin sudah Level 10!", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (buyItem(350_000L)) {
+            if (buyItem(getEngineUpgradeCost())) {
                 engineLevel++;
+                saveProgress();
                 speak("Mesin naik ke level " + engineLevel);
-                info.setText(String.format(Locale.US,
-                        "Uang: Rp %,d | Mesin: Lv.%d/10 (Max %.0f km/j)\nBaling-baling Lv.%d | Moncong Lv.%d | Armor Lv.%d",
-                        money, engineLevel, getMaxSpeedKmh(), propellerLevel, bowLevel, hullArmorLevel));
+                info.setText(buildModifInfoText());
             }
         }));
-        box.addView(makeButton("Upgrade Baling-Baling - Rp 220.000", "#00838F", v -> {
-            if (buyItem(220_000L)) {
+
+        long propCost = getPropellerUpgradeCost();
+        box.addView(makeButton(String.format(Locale.US, "Upgrade Baling-Baling - Rp %,d", propCost), "#00838F", v -> {
+            if (buyItem(getPropellerUpgradeCost())) {
                 propellerLevel++;
+                saveProgress();
                 speak("Baling-baling diupgrade.");
+                info.setText(buildModifInfoText());
             }
         }));
-        box.addView(makeButton("Upgrade Moncong Perahu - Rp 200.000", "#0277BD", v -> {
-            if (buyItem(200_000L)) {
+
+        long bowCost = getBowUpgradeCost();
+        box.addView(makeButton(String.format(Locale.US, "Upgrade Moncong Perahu - Rp %,d", bowCost), "#0277BD", v -> {
+            if (buyItem(getBowUpgradeCost())) {
                 bowLevel++;
+                saveProgress();
                 speak("Moncong perahu diupgrade.");
+                info.setText(buildModifInfoText());
             }
         }));
-        box.addView(makeButton("Perkuat Body Perahu - Rp 280.000", "#5D4037", v -> {
-            if (buyItem(280_000L)) {
+
+        long armorCost = getHullArmorUpgradeCost();
+        box.addView(makeButton(String.format(Locale.US, "Perkuat Bodi Perahu - Rp %,d", armorCost), "#5D4037", v -> {
+            if (buyItem(getHullArmorUpgradeCost())) {
                 hullArmorLevel++;
                 hullCondition = 100f;
-                speak("Body perahu diperkuat.");
+                saveProgress();
+                speak("Bodi perahu diperkuat.");
+                info.setText(buildModifInfoText());
             }
         }));
-        box.addView(makeButton("Ganti Cat Body Perahu - Rp 100.000", "#AD1457", v -> {
-            if (buyItem(100_000L)) {
+
+        box.addView(makeButton("Ganti Cat Bodi Perahu - Rp 200.000", "#AD1457", v -> {
+            if (buyItem(200_000L)) {
                 colorIndex = (colorIndex + 1) % availableColors.length;
                 bodyColor = availableColors[colorIndex];
-                speak("Cat body perahu diganti.");
+                saveProgress();
+                speak("Cat bodi perahu diganti.");
+                info.setText(buildModifInfoText());
             }
         }));
 
@@ -1122,25 +1267,95 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 .setTitle("Bengkel Modif Perahu")
                 .setView(sv)
                 .setCancelable(false)
-                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
+    private String buildModifInfoText() {
+        return String.format(Locale.US,
+                "Uang: Rp %,d\nMesin: Lv.%d/10 (Maks %.0f km/j) | Baling: Lv.%d\nMoncong: Lv.%d | Armor Bodi: Lv.%d",
+                money, engineLevel, getMaxSpeedKmh(), propellerLevel, bowLevel, hullArmorLevel);
+    }
+
+    private String buildSpbuInfoText() {
+        return String.format(Locale.US,
+                "Uang: Rp %,d\n" +
+                "Bensin Utama: %s / %s (Rp 10.000 / L)\n" +
+                "Bensin Cadangan: %s / %s (Rp 20.000 / L)",
+                money,
+                formatLiters(fuelLiters),
+                formatLiters(MAX_FUEL_LITERS),
+                formatLiters(reserveFuelLiters),
+                formatLiters(MAX_RESERVE_FUEL_LITERS));
+    }
+
+    private void buyDirectFuelLiters(float litersToAdd, TextView infoView) {
+        float space = MAX_FUEL_LITERS - fuelLiters;
+        if (space <= 0.01f) {
+            Toast.makeText(this, "Tangki bensin utama sudah penuh!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        float actualLiters = Math.min(litersToAdd, space);
+        long cost = Math.max(1L, Math.round(actualLiters * FUEL_PRICE_PER_LITER));
+        if (buyItem(cost)) {
+            fuelLiters = Math.min(MAX_FUEL_LITERS, fuelLiters + actualLiters);
+            saveProgress();
+            speak("Bensin langsung terisi " + formatLiters(actualLiters) + ".");
+            infoView.setText(buildSpbuInfoText());
+        }
+    }
+
+    private void buyReserveFuelLiters(float litersToAdd, TextView infoView) {
+        float space = MAX_RESERVE_FUEL_LITERS - reserveFuelLiters;
+        if (space <= 0.01f) {
+            Toast.makeText(this, "Bensin cadangan sudah penuh (maksimal 10 L)!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        float actualLiters = Math.min(litersToAdd, space);
+        long cost = Math.max(1L, Math.round(actualLiters * RESERVE_FUEL_PRICE_PER_LITER));
+        if (buyItem(cost)) {
+            reserveFuelLiters = Math.min(MAX_RESERVE_FUEL_LITERS, reserveFuelLiters + actualLiters);
+            saveProgress();
+            speak("Membeli bensin cadangan " + formatLiters(actualLiters) + ".");
+            infoView.setText(buildSpbuInfoText());
+        }
+    }
+
     private void showSpbuDialog() {
-        long cost = Math.max(10_000L, (long) ((100f - fuel) * 2_000L));
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+        sv.addView(box);
+
+        TextView info = new TextView(this);
+        info.setText(buildSpbuInfoText());
+        info.setPadding(0, 0, 0, 14);
+        box.addView(info);
+
+        box.addView(makeButton("Isi Bensin Langsung +1 L (Rp 10.000)", "#2E7D32", v -> buyDirectFuelLiters(1f, info)));
+        box.addView(makeButton("Isi Bensin Langsung +5 L (Rp 50.000)", "#1B5E20", v -> buyDirectFuelLiters(5f, info)));
+
+        float missingTank = Math.max(0f, MAX_FUEL_LITERS - fuelLiters);
+        long fullTankCost = Math.round(missingTank * FUEL_PRICE_PER_LITER);
+        box.addView(makeButton(String.format(Locale.US, "Isi Bensin Langsung Penuh (%s - Rp %,d)",
+                formatLiters(missingTank), fullTankCost), "#00695C", v -> buyDirectFuelLiters(missingTank, info)));
+
+        box.addView(spacer(10));
+
+        box.addView(makeButton("Beli Bensin Cadangan +1 L (Rp 20.000)", "#E65100", v -> buyReserveFuelLiters(1f, info)));
+        box.addView(makeButton("Beli Bensin Cadangan +5 L (Rp 100.000)", "#EF6C00", v -> buyReserveFuelLiters(5f, info)));
+
+        float missingReserve = Math.max(0f, MAX_RESERVE_FUEL_LITERS - reserveFuelLiters);
+        long fullReserveCost = Math.round(missingReserve * RESERVE_FUEL_PRICE_PER_LITER);
+        box.addView(makeButton(String.format(Locale.US, "Beli Bensin Cadangan Penuh (%s - Rp %,d)",
+                formatLiters(missingReserve), fullReserveCost), "#BF360C", v -> buyReserveFuelLiters(missingReserve, info)));
+
         new AlertDialog.Builder(this)
                 .setTitle("Tempat Isi Bensin Perahu")
-                .setMessage(String.format(Locale.US, "Bensin: %.0f%% | Biaya penuh: Rp %,d | Uang: Rp %,d",
-                        fuel, cost, money))
+                .setView(sv)
                 .setCancelable(false)
-                .setPositiveButton("Isi Bensin", (d, w) -> {
-                    if (buyItem(cost)) {
-                        fuel = 100f;
-                        speak("Bensin penuh.");
-                    }
-                    switchMode(ScreenMode.BOAT_CONTROL);
-                })
-                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
@@ -1149,17 +1364,19 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(24, 16, 24, 16);
 
-        box.addView(makeButton("Beli Mie Goreng - Rp 20.000", "#EF6C00", v -> {
-            if (buyItem(20_000L)) {
+        box.addView(makeButton("Beli Mie Goreng - Rp 55.000", "#EF6C00", v -> {
+            if (buyItem(55_000L)) {
                 hunger = Math.min(100f, hunger + 40f);
                 energy = Math.min(100f, energy + 20f);
+                saveProgress();
                 speak("Makan mie goreng di warung pinggir sungai.");
             }
         }));
-        box.addView(makeButton("Beli Nasi Goreng - Rp 35.000", "#2E7D32", v -> {
-            if (buyItem(35_000L)) {
+        box.addView(makeButton("Beli Nasi Goreng - Rp 80.000", "#2E7D32", v -> {
+            if (buyItem(80_000L)) {
                 hunger = Math.min(100f, hunger + 60f);
                 energy = Math.min(100f, energy + 35f);
+                saveProgress();
                 speak("Makan nasi goreng.");
             }
         }));
@@ -1168,63 +1385,121 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 .setTitle("Warung Pinggir Sungai")
                 .setView(box)
                 .setCancelable(false)
-                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
-    private void showRaceStartDialog(boolean tournament) {
-        isTournamentMatch = tournament;
-        String title = tournament ? "Turnamen Perahu" : "Tempat Balap Perahu";
-        String msg = tournament
-                ? "Turnamen resmi dimulai! Hadiah juara Rp 1.500.000!"
-                : "Balapan melawan NPC ngebut! Hadiah juara Rp 750.000!";
-
+    // --- Mode Balapan: Siap-siap satu, dua, tiga, gas! ---
+    private void showRaceStartDialog() {
+        isTournamentMatch = false;
         new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(msg)
+                .setTitle("Tempat Balap Perahu")
+                .setMessage("Siap balapan melawan NPC ngebut? Hadiah juara Rp 850.000!")
                 .setCancelable(false)
-                .setPositiveButton("Mulai Balapan", (d, w) -> switchMode(ScreenMode.RACE_MODE))
-                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                .setPositiveButton("Mulai Balapan", (d, w) -> switchMode(ScreenMode.RACE_MODE, true))
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                 .show();
     }
 
-    private void showTournamentDialog() {
+    // --- Mode Turnamen: Pendaftaran -> Menunggu Giliran -> Siap-siap satu, dua, tiga, gas! ---
+    private void showTournamentRegistrationDialog() {
         String today = getCurrentDayName();
         if (!isTournamentOpenToday()) {
             speak("Turnamen perahu hanya buka hari Sabtu dan Minggu. Sekarang hari " + today);
             new AlertDialog.Builder(this)
                     .setTitle("Jadwal Turnamen Perahu")
                     .setMessage("Hari ini " + today + ", " + yearValue +
-                            ".\nTurnamen Perahu buka pada hari Sabtu dan Minggu.")
+                            ".\nTurnamen Perahu buka hari Sabtu dan Minggu.")
                     .setCancelable(false)
-                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                     .show();
-        } else {
-            showRaceStartDialog(true);
+            return;
         }
+
+        long regFee = 250_000L;
+        new AlertDialog.Builder(this)
+                .setTitle("Pendaftaran Turnamen Perahu")
+                .setMessage(String.format(Locale.US,
+                        "Biaya pendaftaran: Rp %,d\nUang Anda: Rp %,d\nHadiah juara: Rp 1.800.000\n\nDaftar sekarang lalu tunggu giliran Anda?",
+                        regFee, money))
+                .setCancelable(false)
+                .setPositiveButton("Daftar Turnamen", (d, w) -> {
+                    if (!buyItem(regFee)) {
+                        switchMode(ScreenMode.BOAT_CONTROL, false);
+                        return;
+                    }
+                    saveProgress();
+                    waitTurnAndStartTournament();
+                })
+                .setNegativeButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
+                .show();
     }
 
-    private void startBoatRace() {
-        raceActive = true;
+    private void waitTurnAndStartTournament() {
+        isTournamentMatch = true;
+        switchMode(ScreenMode.RACE_MODE, false);
+        raceActive = false;
+        countdownLock = true;
+
+        ProgressDialog waitDialog = new ProgressDialog(this);
+        waitDialog.setTitle("Menunggu Giliran Turnamen");
+        waitDialog.setMessage("Pendaftaran diterima. Menunggu giliran lintasan Anda (Giliran ke-2 dari 4)...");
+        waitDialog.setCancelable(false);
+        waitDialog.show();
+
+        speak("Pendaftaran turnamen berhasil. Mohon tunggu giliran Anda.");
+
+        loopHandler.postDelayed(() -> {
+            if (waitDialog.isShowing()) {
+                waitDialog.dismiss();
+            }
+            speak("Giliran Anda tiba!");
+            prepareRaceWithCountdown(true);
+        }, 3500L);
+    }
+
+    private void prepareRaceWithCountdown(boolean runCountdown) {
+        raceActive = false;
+        countdownLock = true;
         racePlayerMeters = 0f;
         boatLane = 0f;
-        speedKmh = 30f;
-        targetSpeedKmh = 70f;
-        if (!engineOn && fuel > 0f) {
+        speedKmh = 0f;
+        targetSpeedKmh = 0f;
+
+        if (!engineOn && fuelLiters > 0f) {
             engineOn = true;
+            engineStartupTimer = 1.2f;
+            currentEnginePitch = 0.70f;
+            currentEngineAudioSpeed = 0.80f;
             playNyalaThenMesin();
         }
 
-        float baseNpcSpeed = isTournamentMatch ? 145f : 110f;
+        float baseNpcSpeed = isTournamentMatch ? 155f : 115f;
         rivals.clear();
         rivals.add(new RivalsBoat("NPC Kilat", 0f, -0.45f, baseNpcSpeed + engineLevel * 12f, Color.RED));
         rivals.add(new RivalsBoat("NPC Badai", 0f, 0.0f, baseNpcSpeed + engineLevel * 10f, Color.YELLOW));
         rivals.add(new RivalsBoat("NPC Arus", 0f, 0.45f, baseNpcSpeed + engineLevel * 14f, Color.MAGENTA));
 
-        speak(isTournamentMatch ? "Turnamen perahu dimulai!" : "Balapan dimulai!");
+        if (!runCountdown) {
+            countdownLock = false;
+            raceActive = true;
+            return;
+        }
+
+        raceHudText.setText("SIAP-SIAP... SATU, DUA, TIGA, GAS!");
+        speak("Siap-siap. Satu, dua, tiga, gas!");
+
+        loopHandler.postDelayed(() -> {
+            countdownLock = false;
+            raceActive = true;
+            targetSpeedKmh = Math.min(getMaxSpeedKmh(), 90f);
+            Toast.makeText(this, "GAS! Balapan dimulai!", Toast.LENGTH_SHORT).show();
+        }, 3400L);
     }
 
     private void updateRace(float dt) {
+        if (countdownLock) return;
+
         if (leftHeld) boatLane -= 1.6f * dt;
         if (rightHeld) boatLane += 1.6f * dt;
         boatLane = Math.max(-0.72f, Math.min(0.72f, boatLane));
@@ -1232,14 +1507,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         float maxKmh = getMaxSpeedKmh();
         float accelKmh = getAccelerationKmhPerSec() * 1.25f;
 
-        if (engineOn && fuel > 0f) {
+        if (engineOn && fuelLiters > 0f) {
             if (speedKmh < targetSpeedKmh) {
                 speedKmh = Math.min(targetSpeedKmh, speedKmh + accelKmh * dt);
             } else if (speedKmh > targetSpeedKmh) {
                 speedKmh = Math.max(targetSpeedKmh, speedKmh - 14f * dt);
             }
             if (speedKmh > 1f) {
-                fuel = Math.max(0f, fuel - 0.35f * dt);
+                fuelLiters = Math.max(0f, fuelLiters - 0.07f * dt);
             }
         } else {
             speedKmh -= 14f * dt;
@@ -1273,27 +1548,30 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private void finishRace(boolean playerWon) {
         raceActive = false;
+        countdownLock = false;
         speedKmh = 0f;
         targetSpeedKmh = 0f;
 
         if (playerWon) {
-            long prize = isTournamentMatch ? 1_500_000L : 750_000L;
+            long prize = isTournamentMatch ? 1_800_000L : 850_000L;
             money += prize;
+            saveProgress();
             playOneShotSound("beli", 0.70f);
-            speak("Selamat, Anda menang! Hadiah masuk ke saldo.");
+            speak("Selamat, Anda menang! Hadiah tersimpan ke saldo.");
             new AlertDialog.Builder(this)
                     .setTitle("Menang!")
-                    .setMessage(String.format(Locale.US, "Hadiah: +Rp %,d", prize))
+                    .setMessage(String.format(Locale.US, "Hadiah: +Rp %,d\nSaldo tersimpan: Rp %,d", prize, money))
                     .setCancelable(false)
-                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                     .show();
         } else {
+            saveProgress();
             speak("Balapan berakhir, belum menang.");
             new AlertDialog.Builder(this)
                     .setTitle("Belum Menang")
                     .setMessage("Lawan melesat lebih cepat. Coba upgrade mesin atau atur strategi!")
                     .setCancelable(false)
-                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL))
+                    .setPositiveButton("Kembali ke Perahu", (d, w) -> switchMode(ScreenMode.BOAT_CONTROL, false))
                     .show();
         }
     }
@@ -1305,18 +1583,27 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             return false;
         }
         money -= price;
+        saveProgress();
         playOneShotSound("beli", 0.70f);
         Toast.makeText(this, String.format(Locale.US, "Berhasil (-Rp %,d)", price), Toast.LENGTH_SHORT).show();
         return true;
     }
 
     private void exitGame() {
-        speak("Keluar dari game.");
+        saveProgress();
+        speak("Progres disimpan. Keluar dari game.");
         finishAffinity();
     }
 
     @Override
+    protected void onPause() {
+        saveProgress();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        saveProgress();
         loopHandler.removeCallbacksAndMessages(null);
         stopNyalaPlayer();
         if (tts != null) {
