@@ -37,9 +37,9 @@ import java.util.Random;
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
 
     private static final String PREFS_NAME = "balap_perahu_save_2028";
-    private static final float MAX_FUEL_LITERS = 100f;
-    private static final long RESERVE_FUEL_PRICE_PER_LITER = 20_000L;
-    private static final long SPBU_FUEL_PRICE_PER_LITER = 10_000L;
+    private static final float MAX_FUEL_LITERS = 10f;                    // Full tank 10 liter
+    private static final long RESERVE_FUEL_PRICE_PER_LITER = 12_000L;    // 12 ribu
+    private static final long SPBU_FUEL_PRICE_PER_LITER = 12_000L;       // 12 ribu
 
     private enum ScreenMode {
         BOAT_CONTROL,
@@ -112,14 +112,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"
     };
 
-    // --- Waktu Mulai Senin Tahun 2028 (1 jam game = 10 menit nyata -> 1 detik nyata = 6 detik game) ---
+    // --- Waktu Mulai Senin Tahun 2028 ---
     private int dayIndex = 0;
     private int yearValue = 2028;
     private float inGameSecondsToday = 8f * 3600f;
 
-    // --- Ekonomi & Kondisi (Bensin dalam Liter, Full Tank = 100 Liter) ---
+    // --- Ekonomi & Kondisi ---
     private long money = 2_000_000L;
-    private float fuelLiters = 100f;
+    private float fuelLiters = 10f;
     private float reserveFuelLiters = 0f;
     private float hullCondition = 100f;
     private float hunger = 100f;
@@ -129,7 +129,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private boolean soundEnabled = true;
     private int riverSegmentKmStep = 1;
 
-    // --- Modifikasi (Mesin sampai Level 10 -> max 300 km/jam) ---
+    // --- Modifikasi ---
     private int propellerLevel = 1;
     private int bowLevel = 1;
     private int engineLevel = 1;
@@ -184,7 +184,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private float engineStartupTimer = 0f;
     private float audioUpdateCooldown = 0f;
 
-    // --- UI Programmatic ---
+    // --- UI ---
     private FrameLayout rootLayout;
     private RiverCanvasView gameCanvasView;
     private LinearLayout controlHudLayout;
@@ -252,11 +252,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             return;
         }
         money = prefs.getLong("money", 2_000_000L);
-        if (prefs.contains("fuelLiters")) {
-            fuelLiters = Math.max(0f, Math.min(MAX_FUEL_LITERS, prefs.getFloat("fuelLiters", MAX_FUEL_LITERS)));
-        } else {
-            fuelLiters = Math.max(0f, Math.min(MAX_FUEL_LITERS, prefs.getFloat("fuel", 100f)));
-        }
+        fuelLiters = Math.max(0f, Math.min(MAX_FUEL_LITERS, prefs.getFloat("fuelLiters", MAX_FUEL_LITERS)));
         reserveFuelLiters = Math.max(0f, prefs.getFloat("reserveFuelLiters", 0f));
         hullCondition = prefs.getFloat("hullCondition", 100f);
         hunger = prefs.getFloat("hunger", 100f);
@@ -819,8 +815,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
 
             if (speedKmh > 1f) {
-                // Konsumsi bensin dalam liter (maksimal turun sampai 0 liter)
-                fuelLiters = Math.max(0f, fuelLiters - (0.35f + (speedKmh / 150f) * 0.45f) * dt);
+                // Sangat irit: ±6000 meter per liter
+                // 10 liter cukup untuk 3–4 bolak-balik Rumah Pohon ↔ Turnamen
+                float speedMps = speedKmh / 3.6f;
+                float litersPerMeter = 1.0f / 6000.0f;
+                float speedFactor = 1.0f + (speedKmh / 300f) * 0.15f; // sedikit lebih boros kalau ngebut
+                fuelLiters = Math.max(0f, fuelLiters - speedMps * dt * litersPerMeter * speedFactor);
                 hunger = Math.max(0f, hunger - 0.16f * dt);
             }
         } else {
@@ -955,12 +955,23 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             info.setText(buildDashboardText());
         }));
 
-        box.addView(makeButton("Beli Bensin Cadangan +10 L (Rp 200.000)", "#E65100", v -> {
-            long cost = 10L * RESERVE_FUEL_PRICE_PER_LITER;
+        // Beli bensin cadangan per liter (Rp 12.000)
+        box.addView(makeButton("Beli Bensin Cadangan +1 L (Rp 12.000)", "#E65100", v -> {
+            long cost = 1L * RESERVE_FUEL_PRICE_PER_LITER;
             if (buyItem(cost)) {
-                reserveFuelLiters += 10f;
+                reserveFuelLiters += 1f;
                 saveProgress();
-                speak("Bensin cadangan sepuluh liter berhasil dibeli.");
+                speak("Bensin cadangan satu liter berhasil dibeli.");
+                info.setText(buildDashboardText());
+            }
+        }));
+
+        box.addView(makeButton("Beli Bensin Cadangan +5 L (Rp 60.000)", "#EF6C00", v -> {
+            long cost = 5L * RESERVE_FUEL_PRICE_PER_LITER;
+            if (buyItem(cost)) {
+                reserveFuelLiters += 5f;
+                saveProgress();
+                speak("Bensin cadangan lima liter berhasil dibeli.");
                 info.setText(buildDashboardText());
             }
         }));
@@ -972,7 +983,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
             float space = MAX_FUEL_LITERS - fuelLiters;
             if (space <= 0.05f) {
-                Toast.makeText(this, "Tangki utama sudah penuh 100 liter!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Tangki utama sudah penuh 10 liter!", Toast.LENGTH_SHORT).show();
                 return;
             }
             float transfer = Math.min(reserveFuelLiters, space);
@@ -1269,7 +1280,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 money, engineLevel, getMaxSpeedKmh(), propellerLevel, bowLevel, hullArmorLevel);
     }
 
-    // --- Tempat Isi Bensin Perahu: Rp 10.000 / Liter, Full Tank 100 Liter ---
+    // --- SPBU: Rp 12.000 / Liter, Full Tank 10 Liter ---
     private void showSpbuDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1282,18 +1293,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         info.setPadding(0, 0, 0, 12);
         box.addView(info);
 
-        box.addView(makeButton("Isi +10 Liter (Rp 100.000)", "#0277BD", v -> {
-            buyFuelLitersSpbu(10f, info);
+        box.addView(makeButton("Isi +1 Liter (Rp 12.000)", "#0277BD", v -> {
+            buyFuelLitersSpbu(1f, info);
         }));
 
-        box.addView(makeButton("Isi +25 Liter (Rp 250.000)", "#00838F", v -> {
-            buyFuelLitersSpbu(25f, info);
+        box.addView(makeButton("Isi +2 Liter (Rp 24.000)", "#0288D1", v -> {
+            buyFuelLitersSpbu(2f, info);
         }));
 
-        box.addView(makeButton("Isi Penuh (Full Tank 100 Liter)", "#2E7D32", v -> {
+        box.addView(makeButton("Isi +5 Liter (Rp 60.000)", "#00838F", v -> {
+            buyFuelLitersSpbu(5f, info);
+        }));
+
+        box.addView(makeButton("Isi Penuh (Full Tank 10 Liter)", "#2E7D32", v -> {
             float needed = Math.max(0f, MAX_FUEL_LITERS - fuelLiters);
             if (needed <= 0.05f) {
-                Toast.makeText(this, "Tangki sudah penuh 100 liter!", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Tangki sudah penuh 10 liter!", Toast.LENGTH_SHORT).show();
                 return;
             }
             int litersRounded = (int) Math.ceil(needed);
@@ -1301,7 +1316,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             if (buyItem(cost)) {
                 fuelLiters = MAX_FUEL_LITERS;
                 saveProgress();
-                speak("Bensin tangki penuh seratus liter.");
+                speak("Bensin tangki penuh sepuluh liter.");
                 info.setText(String.format(Locale.US,
                         "Bensin: %.1f / %.0f Liter | Harga: Rp %,d / Liter\nUang Anda: Rp %,d",
                         fuelLiters, MAX_FUEL_LITERS, SPBU_FUEL_PRICE_PER_LITER, money));
@@ -1319,7 +1334,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void buyFuelLitersSpbu(float litersRequest, TextView infoView) {
         float space = MAX_FUEL_LITERS - fuelLiters;
         if (space <= 0.05f) {
-            Toast.makeText(this, "Tangki sudah penuh 100 liter!", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Tangki sudah penuh 10 liter!", Toast.LENGTH_SHORT).show();
             return;
         }
         float actualLiters = Math.min(litersRequest, space);
@@ -1488,7 +1503,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 speedKmh = Math.max(targetSpeedKmh, speedKmh - 14f * dt);
             }
             if (speedKmh > 1f) {
-                fuelLiters = Math.max(0f, fuelLiters - 0.35f * dt);
+                // Sangat irit juga di balapan
+                float speedMps = speedKmh / 3.6f;
+                fuelLiters = Math.max(0f, fuelLiters - speedMps * dt / 6000.0f);
             }
         } else {
             speedKmh -= 14f * dt;
